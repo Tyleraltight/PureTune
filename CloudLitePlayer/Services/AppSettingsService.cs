@@ -7,7 +7,7 @@ namespace CloudLitePlayer.Services;
 
 public class AppSettings
 {
-    public const string CurrentAppVersion = "1.2.2";
+    public const string CurrentAppVersion = "1.2.3";
 
     public string LastSeenVersion { get; set; } = string.Empty;
     // RosePaper (默认绯红浅白), Porcelain, WarmSand, Carbon, PureBlack, Dynamic

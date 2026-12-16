@@ -1619,6 +1619,18 @@ public partial class MainWindow : Window
         }
     }
 
+    private const double CompactSidebarWidth = 64.0;
+    private const double ExpandedSidebarWidth = 248.0;
+    private const double SidebarWidthDelta = ExpandedSidebarWidth - CompactSidebarWidth;
+
+    // 展开层始终按完整宽度排版。选中框单独跟随面板，保留两端的圆角和留白。
+    private double SidebarLensWidth(double expandedWidth)
+    {
+        const double compactWidth = 46.0;
+        double progress = Math.Clamp((SidebarContainer.Width - CompactSidebarWidth) / SidebarWidthDelta, 0, 1);
+        return compactWidth + (expandedWidth - compactWidth) * progress;
+    }
+
     private void SetSidebarCollapsed(bool collapsed, bool animate)
     {
         _isSidebarCollapsed = collapsed;
@@ -1633,13 +1645,8 @@ public partial class MainWindow : Window
         if (collapsed)
         {
             SearchSuggestPopup.IsOpen = false;
-            if (SidebarLens != null && _activeExpandedLensTarget is ListBoxItem)
-                HideSidebarLens(SidebarLens);
         }
 
-        const double WCollapsed = 64.0;
-        const double WExpanded = 248.0;
-        const double Delta = WExpanded - WCollapsed; // 184px
 
         // Off 极速模式或系统关闭客户区动画时 0ms 瞬时切换
         if (NormalizedGlassIntensity == "Off" || !SystemParameters.ClientAreaAnimation)
@@ -1651,7 +1658,7 @@ public partial class MainWindow : Window
         if (TopPlayerBarTranslate != null) { TopPlayerBarTranslate.BeginAnimation(TranslateTransform.XProperty, null); TopPlayerBarTranslate.X = 0; }
         if (SidebarSlideTranslate != null) { SidebarSlideTranslate.BeginAnimation(TranslateTransform.XProperty, null); SidebarSlideTranslate.X = 0; }
         if (SidebarContentTranslate != null) { SidebarContentTranslate.BeginAnimation(TranslateTransform.XProperty, null); SidebarContentTranslate.X = 0; }
-        if (MainContentContainer != null) { MainContentContainer.CacheMode = null; MainContentContainer.Margin = new Thickness(-Delta, 0, 0, 0); }
+        if (MainContentContainer != null) { MainContentContainer.CacheMode = null; MainContentContainer.Margin = new Thickness(-SidebarWidthDelta, 0, 0, 0); }
 
         if (!animate || SidebarContainer == null || CollapsedRailContainer == null || SidebarLayoutSpacer == null)
         {
@@ -1660,14 +1667,14 @@ public partial class MainWindow : Window
             {
                 SidebarContainer.BeginAnimation(WidthProperty, null);
                 SidebarContainer.CacheMode = null;
-                SidebarContainer.Width = collapsed ? WCollapsed : WExpanded;
+                SidebarContainer.Width = collapsed ? CompactSidebarWidth : ExpandedSidebarWidth;
                 SidebarContainer.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
                 SidebarContainer.Opacity = 1;
             }
             if (SidebarLayoutSpacer != null)
             {
                 SidebarLayoutSpacer.BeginAnimation(WidthProperty, null);
-                SidebarLayoutSpacer.Width = collapsed ? 0.0 : Delta;
+                SidebarLayoutSpacer.Width = collapsed ? 0.0 : SidebarWidthDelta;
             }
             if (SidebarContent != null)
             {
@@ -1712,12 +1719,12 @@ public partial class MainWindow : Window
         bool wasPreviouslyVisible = SidebarContainer.Visibility == Visibility.Visible;
         double startSidebarW = wasPreviouslyVisible && SidebarContainer.ActualWidth > 1
             ? SidebarContainer.ActualWidth
-            : (collapsed ? WExpanded : WCollapsed);
-        double targetSidebarW = collapsed ? WCollapsed : WExpanded;
+            : (collapsed ? ExpandedSidebarWidth : CompactSidebarWidth);
+        double targetSidebarW = collapsed ? CompactSidebarWidth : ExpandedSidebarWidth;
         double startSpacerW = wasPreviouslyVisible
-            ? Math.Clamp(SidebarLayoutSpacer.ActualWidth, 0.0, Delta)
-            : (collapsed ? Delta : 0.0);
-        double targetSpacerW = collapsed ? 0.0 : Delta;
+            ? Math.Clamp(SidebarLayoutSpacer.ActualWidth, 0.0, SidebarWidthDelta)
+            : (collapsed ? SidebarWidthDelta : 0.0);
+        double targetSpacerW = collapsed ? 0.0 : SidebarWidthDelta;
 
         CollapsedRailContainer.Visibility = Visibility.Collapsed;
         SidebarContainer.Visibility = Visibility.Visible;
@@ -1735,6 +1742,14 @@ public partial class MainWindow : Window
 
         SidebarContainer.Width = startSidebarW;
         SidebarLayoutSpacer.Width = startSpacerW;
+
+        // 先将窄栏的滚动位置交给展开层，首帧就显示正确的选中项。
+        if (!wasPreviouslyVisible && !collapsed)
+        {
+            SidebarLibraryScroll.ScrollToVerticalOffset(CompactPlaylistsScroll.VerticalOffset);
+            SidebarContainer.UpdateLayout();
+        }
+        SyncSidebarLensImmediate();
 
         var sidebarWidthAnim = new DoubleAnimation(startSidebarW, targetSidebarW, dur) { EasingFunction = ease };
         var spacerWidthAnim = new DoubleAnimation(startSpacerW, targetSpacerW, dur) { EasingFunction = ease };
@@ -1765,8 +1780,6 @@ public partial class MainWindow : Window
                 CollapsedRailContainer.Visibility = Visibility.Collapsed;
                 SidebarContainer.Visibility = Visibility.Visible;
                 SidebarContainer.UpdateLayout();
-                if (SidebarLibraryScroll != null && CompactPlaylistsScroll != null)
-                    SidebarLibraryScroll.ScrollToVerticalOffset(CompactPlaylistsScroll.VerticalOffset);
             }
 
             UpdateGlassBackdropRects();
@@ -2011,8 +2024,7 @@ public partial class MainWindow : Window
         // 选中框在独立画布上，不继承列表分组的裁剪或透明度。
         if (!flight.IsVisible) return;
         if (!target.IsVisible || (target is ListBoxItem &&
-            (_isSidebarCollapsed ||
-             (!_createdGroupOpen && IsDescendantOf(target, CreatedPlaylistsHost)) ||
+            ((!_createdGroupOpen && IsDescendantOf(target, CreatedPlaylistsHost)) ||
              (!_favGroupOpen && IsDescendantOf(target, FavPlaylistsHost)) ||
              (!_albumsGroupOpen && IsDescendantOf(target, FavAlbumsHost)))))
         {
@@ -2057,6 +2069,11 @@ public partial class MainWindow : Window
         double targetH = target.ActualHeight;
 
         bool isCompact = ReferenceEquals(lens, CompactSidebarLens);
+        if (!isCompact && _isSidebarAnimating)
+        {
+            targetW = SidebarLensWidth(targetW);
+            animate = false;
+        }
         if (isCompact) _compactLensInitialized = true;
         else _sidebarLensInitialized = true;
 
@@ -5708,6 +5725,8 @@ public partial class MainWindow : Window
         _startingTrackCts = cts;
         var ct = cts.Token;
         _currentPlaySessionScrobbled = false;
+        if (track.Source == MusicSource.Netease && track.Id > 0)
+            _ = _api.ReportStartPlayAsync(track.Id, _currentSourcePlaylistId);
 
         try
         {
@@ -5878,6 +5897,8 @@ public partial class MainWindow : Window
         _playTrackCts = new CancellationTokenSource();
         var ct = _playTrackCts.Token;
         _currentPlaySessionScrobbled = false;
+        if (track.Source == MusicSource.Netease && track.Id > 0)
+            _ = _api.ReportStartPlayAsync(track.Id, _currentSourcePlaylistId);
 
         try
         {
@@ -6201,11 +6222,11 @@ public partial class MainWindow : Window
         var ease = SharedEaseOutCubic;
         MiniCoverImage.Source = bmp;
         _taskbarPreview.SetArtwork(track, bmp);
+        _ = PushSmtcThumbnailAsync(track, bmp, ct);
         if (MainWindowHidden)
         {
             // 保留同分辨率的任务栏预览和系统媒体封面，恢复时再生成氛围背景。
             _lastCoverSourceForGlass = bmp;
-            _ = PushSmtcThumbnailAsync(bmp, ct);
             return;
         }
         var miniFade = new DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
@@ -6263,7 +6284,6 @@ public partial class MainWindow : Window
         if (!ct.IsCancellationRequested)
         {
             _lastCoverSourceForGlass = bmp;
-            _ = PushSmtcThumbnailAsync(bmp, ct);
             if (MainWindowHidden) return;
             if (softMesh != null)
             {
@@ -6308,7 +6328,7 @@ public partial class MainWindow : Window
     private int GetMainCoverDecodeSize() =>
         Math.Min(ImageCacheService.MaxDecodeSize, Math.Max(800, (int)Math.Ceiling(440 * GetUiDpiScale())));
 
-    private async Task PushSmtcThumbnailAsync(System.Windows.Media.Imaging.BitmapSource bmp, CancellationToken ct)
+    private async Task PushSmtcThumbnailAsync(TrackItem track, System.Windows.Media.Imaging.BitmapSource bmp, CancellationToken ct)
     {
         if (_smtc == null || ct.IsCancellationRequested) return;
         try
@@ -6326,7 +6346,7 @@ public partial class MainWindow : Window
                 encoder.Save(ms);
                 return ms.ToArray();
             }, ct);
-            if (!ct.IsCancellationRequested)
+            if (!ct.IsCancellationRequested && _lastUiTrack == (track.Source, track.Id) && _smtc != null)
                 await _smtc.UpdateThumbnailAsync(bytes);
         }
         catch { }
@@ -6453,8 +6473,10 @@ public partial class MainWindow : Window
             ? await Task.Run(() => LocalMusicService.TryLoadLocalLyrics(track.ExternalId), ct)
             : track.Source == MusicSource.QQ
                 ? await _qq.GetLyricsAsync(track.ExternalId, track.Id < 0 ? -track.Id : 0, ct)
-                : await _api.GetLyricsAsync(track.Id, ct);
-        if (ct.IsCancellationRequested) return;
+                : track.CloudSongId > 0
+                    ? await CloudLyrics.ResolveAsync(track, _api.GetLyricsAsync, _api.SearchSongsAsync, ct)
+                    : await _api.GetLyricsAsync(track.Id, ct);
+        if (ct.IsCancellationRequested || _lastUiTrack != (track.Source, track.Id)) return;
 
         foreach (var line in lines)
         {
@@ -6587,7 +6609,10 @@ public partial class MainWindow : Window
     {
         _taskbarPreview.SetTrack(track);
         if (_lastUiTrack == (track.Source, track.Id))
+        {
+            UpdateQualityBadgeTexts();
             return;
+        }
         _lastUiTrack = (track.Source, track.Id);
         SyncPlayingFlags(_allTracksInView);
         MiniTitleText.Text = track.Name;
@@ -7602,10 +7627,10 @@ public partial class MainWindow : Window
         switch (_settings.ThemePreset)
         {
             case "Porcelain":
-                // 极简纯白：0 色偏纯白底板 + 锐利纯黑字 + 克制蓝强调
-                ShellAmbientStart.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(255, 255, 255), dur));
-                ShellAmbientMid.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(255, 255, 255), dur));
-                ShellAmbientEnd.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(250, 250, 250), dur));
+                // 极简纯白：冰蓝与珍珠白
+                ShellAmbientStart.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(225, 236, 254), dur));
+                ShellAmbientMid.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(248, 250, 255), dur));
+                ShellAmbientEnd.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(229, 230, 246), dur));
                 SidebarGlassTint.Background = FreezeBrush(Color.FromArgb(228, 255, 255, 255));
                 QueueGlassTint.Background = FreezeBrush(Color.FromArgb(248, 255, 255, 255));
                 PlayerPillGlassTint.Background = FreezeBrush(Color.FromArgb(232, 255, 255, 255));
@@ -7614,23 +7639,23 @@ public partial class MainWindow : Window
                     Color.FromRgb(245, 245, 247), Color.FromRgb(243, 243, 246), Color.FromRgb(240, 240, 244),
                     Color.FromArgb(24, 51, 94, 234),
                     Color.FromArgb(16, 0, 0, 0), Color.FromArgb(4, 0, 0, 0));
-                ApplyShellTextContrast(isLight: true, accent: Color.FromRgb(51, 94, 234), isPureNeutral: true);
+                ApplyShellTextContrast(isLight: true, accent: Color.FromRgb(0, 94, 205), isPureNeutral: true);
                 break;
 
             case "RosePaper":
-                // 雅致红白：纯白底板 + 深墨黑字 + 经典纯红强调
-                ShellAmbientStart.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(255, 255, 255), dur));
-                ShellAmbientMid.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(255, 255, 255), dur));
-                ShellAmbientEnd.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(250, 250, 250), dur));
+                // 雅致红白：浅玫瑰与雾蓝
+                ShellAmbientStart.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(255, 224, 232), dur));
+                ShellAmbientMid.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(252, 248, 251), dur));
+                ShellAmbientEnd.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(225, 232, 250), dur));
                 SidebarGlassTint.Background = FreezeBrush(Color.FromArgb(228, 255, 255, 255));
                 QueueGlassTint.Background = FreezeBrush(Color.FromArgb(248, 255, 255, 255));
                 PlayerPillGlassTint.Background = FreezeBrush(Color.FromArgb(232, 255, 255, 255));
                 TopPlayerBarBorder.BorderBrush = FreezeBrush(Color.FromArgb(24, 0, 0, 0));
                 ApplyDailyBannerPalette(
-                    Color.FromRgb(245, 245, 247), Color.FromRgb(244, 244, 246), Color.FromRgb(241, 241, 244),
+                    Color.FromRgb(255, 232, 238), Color.FromRgb(253, 243, 249), Color.FromRgb(234, 235, 253),
                     Color.FromArgb(22, 250, 45, 72),
                     Color.FromArgb(16, 0, 0, 0), Color.FromArgb(4, 0, 0, 0));
-                ApplyShellTextContrast(isLight: true, accent: Color.FromRgb(250, 45, 72), isPureNeutral: true);
+                ApplyShellTextContrast(isLight: true, accent: Color.FromRgb(215, 24, 68), isPureNeutral: true);
                 break;
 
             case "WarmSand":
@@ -7651,9 +7676,9 @@ public partial class MainWindow : Window
 
             case "Carbon":
                 // 石墨深灰：0 饱和度纯中性石墨深灰（上下完全均匀无色阶断层）+ 纯白字 + 亮蓝强调
-                ShellAmbientStart.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(28, 28, 30), dur));
-                ShellAmbientMid.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(28, 28, 30), dur));
-                ShellAmbientEnd.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(28, 28, 30), dur));
+                ShellAmbientStart.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(38, 43, 57), dur));
+                ShellAmbientMid.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(26, 27, 35), dur));
+                ShellAmbientEnd.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(17, 18, 23), dur));
                 SidebarGlassTint.Background = FreezeBrush(Color.FromArgb(216, 34, 34, 37));
                 QueueGlassTint.Background = FreezeBrush(Color.FromArgb(244, 30, 30, 33));
                 PlayerPillGlassTint.Background = FreezeBrush(Color.FromArgb(222, 36, 36, 39));
@@ -7662,7 +7687,7 @@ public partial class MainWindow : Window
                     Color.FromRgb(36, 36, 39), Color.FromRgb(33, 33, 36), Color.FromRgb(30, 30, 33),
                     Color.FromArgb(34, 79, 117, 255),
                     Color.FromArgb(22, 255, 255, 255), Color.FromArgb(5, 255, 255, 255));
-                ApplyShellTextContrast(isLight: false, accent: Color.FromRgb(79, 117, 255), isPureNeutral: true);
+                ApplyShellTextContrast(isLight: false, accent: Color.FromRgb(82, 161, 255), isPureNeutral: true);
                 break;
 
             case "PureBlack":
@@ -7675,7 +7700,7 @@ public partial class MainWindow : Window
                 PlayerPillGlassTint.Background = FreezeBrush(Color.FromArgb(224, 18, 18, 20));
                 TopPlayerBarBorder.BorderBrush = FreezeBrush(Color.FromArgb(36, 255, 255, 255));
                 ApplyDailyBannerPalette(
-                    Color.FromRgb(20, 20, 22), Color.FromRgb(16, 16, 18), Color.FromRgb(13, 13, 15),
+                    Color.FromRgb(20, 20, 22), Color.FromRgb(16, 16, 18), Color.FromRgb(26, 26, 32),
                     Color.FromArgb(36, 250, 45, 72),
                     Color.FromArgb(20, 255, 255, 255), Color.FromArgb(4, 255, 255, 255));
                 ApplyShellTextContrast(isLight: false, accent: Color.FromRgb(250, 45, 72), isPureNeutral: true);
@@ -7728,14 +7753,15 @@ public partial class MainWindow : Window
     {
         var res = Application.Current.Resources;
         res["ThemeAccentBrush"] = FreezeBrush(accent);
+        res["ThemeAccentEdgeBrush"] = FreezeBrush(Color.FromArgb(isLight ? (byte)48 : (byte)72, accent.R, accent.G, accent.B));
         res["ThemeAccentSoftBrush"] = FreezeBrush(Color.FromArgb(isLight ? (byte)20 : (byte)36, accent.R, accent.G, accent.B));
 
         if (isLight)
         {
             res["ThemeSettingsBgBrush"] = FreezeBrush(isPureNeutral ? Color.FromArgb(252, 255, 255, 255) : Color.FromArgb(252, 250, 249, 246));
             res["ThemeSettingsCardBrush"] = FreezeBrush(isPureNeutral ? Color.FromRgb(245, 245, 247) : Color.FromRgb(242, 240, 235));
-            res["ThemeTextPrimary"] = FreezeBrush(isPureNeutral ? Color.FromRgb(13, 13, 15) : Color.FromRgb(28, 27, 25));
-            res["ThemeTextSecondary"] = FreezeBrush(isPureNeutral ? Color.FromRgb(99, 99, 105) : Color.FromRgb(104, 101, 96));
+            res["ThemeTextPrimary"] = FreezeBrush(isPureNeutral ? Color.FromRgb(26, 26, 32) : Color.FromRgb(28, 27, 25));
+            res["ThemeTextSecondary"] = FreezeBrush(isPureNeutral ? Color.FromRgb(83, 84, 97) : Color.FromRgb(104, 101, 96));
             res["ThemeIconFill"] = FreezeBrush(isPureNeutral ? Color.FromRgb(24, 24, 27) : Color.FromRgb(38, 36, 33));
             res["ThemeSurfaceBrush"] = FreezeBrush(Color.FromArgb(13, 0, 0, 0));
             res["ThemeBorderBrush"] = FreezeBrush(Color.FromArgb(18, 0, 0, 0));
@@ -7753,7 +7779,7 @@ public partial class MainWindow : Window
             res["ThemeSettingsBgBrush"] = FreezeBrush(isOled ? Color.FromArgb(252, 14, 14, 16) : Color.FromArgb(250, 28, 28, 30));
             res["ThemeSettingsCardBrush"] = FreezeBrush(isOled ? Color.FromRgb(22, 22, 25) : Color.FromRgb(38, 38, 41));
             res["ThemeTextPrimary"] = FreezeBrush(Color.FromRgb(255, 255, 255));
-            res["ThemeTextSecondary"] = FreezeBrush(Color.FromRgb(173, 173, 179));
+            res["ThemeTextSecondary"] = FreezeBrush(Color.FromRgb(191, 192, 204));
             res["ThemeIconFill"] = FreezeBrush(Color.FromRgb(235, 235, 240));
             res["ThemeSurfaceBrush"] = FreezeBrush(Color.FromArgb(18, 255, 255, 255));
             res["ThemeBorderBrush"] = FreezeBrush(Color.FromArgb(22, 255, 255, 255));
@@ -8012,6 +8038,15 @@ public partial class MainWindow : Window
     private void UpdateQualityBadgeTexts()
     {
         var curTrack = _player.CurrentTrack;
+        BigQualityBadge.IsEnabled = !FixedQuality(curTrack);
+        if (FixedQuality(curTrack))
+        {
+            if (ReferenceEquals(QualityPopup.PlacementTarget, BigQualityBadge)) QualityPopup.IsOpen = false;
+            BigQualityBadge.Content = curTrack!.Source == MusicSource.Local ? "本地音乐" : "云盘";
+            BigQualityBadge.ToolTip = null;
+            RefreshQualitySettings();
+            return;
+        }
         var badgeSource = curTrack?.Source ?? _activeSource;
         var targetQuality = GetPreferredQuality(badgeSource);
         var displayQuality = (curTrack != null && _actualQualityTrackId == curTrack.Id && _actualQualitySource == curTrack.Source && _actualTrackQuality is { } actual)
@@ -8028,6 +8063,7 @@ public partial class MainWindow : Window
 
     private void QualityBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (FixedQuality(_player.CurrentTrack)) return;
         if (sender is UIElement target)
         {
             QualityPopup.PlacementTarget = target;
@@ -9488,6 +9524,8 @@ public partial class MainWindow : Window
             if (w <= 1 || h <= 1) return;
             if (sender == UnifiedSidebar)
             {
+                if (_activeExpandedLensTarget is { ActualWidth: > 1 } selected)
+                    SidebarLens.Width = SidebarLensWidth(selected.ActualWidth);
                 SyncPanelGlassViewbox(UnifiedSidebar, SidebarGlassClipHost, SidebarGlassClip, SidebarGlassPrevBrush, SidebarGlassCurrBrush, w, h);
                 SyncLiveViewportGlassBrush(UnifiedSidebar, SidebarLiveBackdrop, SidebarLiveBrush);
             }
@@ -9732,11 +9770,17 @@ public partial class MainWindow : Window
         bool isStrong = intensity == "High";
         bool isLight = IsCurrentThemeLight;
         bool isWarmSand = _settings.ThemePreset == "WarmSand";
+        bool isPureBlack = _settings.ThemePreset == "PureBlack";
+        bool isCarbon = _settings.ThemePreset == "Carbon";
 
         // 按三档画质挂载或彻底卸载实时 VisualBrush / BlurEffect / 折射 ShaderEffect
         SetLiveVisualBrushActive(isStrong);
+        // 实时模糊会在封面边缘混入透明像素，先用主题底色挡住未模糊的原图。
+        SidebarBaseLayer.Visibility = CollapsedRailBaseLayer.Visibility =
+            isStrong ? Visibility.Visible : Visibility.Collapsed;
+        PillBaseLayer.Opacity = isStrong ? 1.0 : isOff ? 0.0 : 0.76;
 
-        // 彻底关闭面板内部顶部白块覆盖层，避免左上角出现突兀发白块；玻璃质感由边缘 1px 细高光框 + 实时模糊自然呈现
+        // 彻底关闭面板内部顶部白块覆盖层，避免左上角出现突兀发白块；玻璃质感由边缘细高光框 + 实时模糊自然呈现
         if (PlayerPillTopHighlight != null) PlayerPillTopHighlight.Visibility = Visibility.Collapsed;
         if (SidebarTopHighlight != null) SidebarTopHighlight.Visibility = Visibility.Collapsed;
         if (CollapsedRailTopHighlight != null) CollapsedRailTopHighlight.Visibility = Visibility.Collapsed;
@@ -9744,13 +9788,13 @@ public partial class MainWindow : Window
         // 浅色模式专属：极细腻 1px 玻璃边缘轮廓（外细灰 #14000000 + 内柔白菲涅尔细框，绝不泛白成块）
         if (isLight)
         {
-            var outerCrisp = FreezeBrush(Color.FromArgb(0x14, 0, 0, 0));
+            var outerCrisp = FreezeBrush(Color.FromArgb(0x20, 46, 48, 76));
             var innerSpecular = new LinearGradientBrush(
                 new GradientStopCollection
                 {
-                    new(Color.FromArgb(0x38, 255, 255, 255), 0.00),
-                    new(Color.FromArgb(0x10, 255, 255, 255), 0.45),
-                    new(Color.FromArgb(0x24, 255, 255, 255), 1.00)
+                    new(Color.FromArgb(0xCE, 255, 255, 255), 0.00),
+                    new(Color.FromArgb(0x22, 255, 255, 255), 0.45),
+                    new(Color.FromArgb(0x84, 255, 255, 255), 1.00)
                 },
                 new Point(0, 0), new Point(1, 1));
             innerSpecular.Freeze();
@@ -9772,11 +9816,13 @@ public partial class MainWindow : Window
             if (SearchBarInnerSpecular != null) { SearchBarInnerSpecular.BorderBrush = innerSpecular; SearchBarInnerSpecular.Visibility = Visibility.Visible; }
             if (TopRightControlsInnerSpecular != null) { TopRightControlsInnerSpecular.BorderBrush = innerSpecular; TopRightControlsInnerSpecular.Visibility = Visibility.Visible; }
 
-            if (PlayerPillShadowEffect != null) { PlayerPillShadowEffect.BlurRadius = 26; PlayerPillShadowEffect.ShadowDepth = 6; PlayerPillShadowEffect.Direction = 270; PlayerPillShadowEffect.Opacity = 0.10; PlayerPillShadowEffect.Color = Colors.Black; }
+            if (PlayerPillShadowBorder != null)
+                PlayerPillShadowBorder.SetResourceReference(Border.BackgroundProperty, "ThemeSurfaceBrush");
+            if (PlayerPillShadowEffect != null) { PlayerPillShadowEffect.BlurRadius = 26; PlayerPillShadowEffect.ShadowDepth = 6; PlayerPillShadowEffect.Direction = 270; PlayerPillShadowEffect.Opacity = 0.14; PlayerPillShadowEffect.Color = Color.FromRgb(46, 44, 81); }
             if (SearchBarShadowBorder != null) SearchBarShadowBorder.Visibility = Visibility.Visible;
-            if (SearchBarShadowEffect != null) { SearchBarShadowEffect.BlurRadius = 26; SearchBarShadowEffect.ShadowDepth = 6; SearchBarShadowEffect.Direction = 270; SearchBarShadowEffect.Opacity = 0.10; SearchBarShadowEffect.Color = Colors.Black; }
+            if (SearchBarShadowEffect != null) { SearchBarShadowEffect.BlurRadius = 26; SearchBarShadowEffect.ShadowDepth = 6; SearchBarShadowEffect.Direction = 270; SearchBarShadowEffect.Opacity = 0.14; SearchBarShadowEffect.Color = Color.FromRgb(46, 44, 81); }
             if (TopRightControlsShadowBorder != null) TopRightControlsShadowBorder.Visibility = Visibility.Visible;
-            if (TopRightControlsShadowEffect != null) { TopRightControlsShadowEffect.BlurRadius = 26; TopRightControlsShadowEffect.ShadowDepth = 6; TopRightControlsShadowEffect.Direction = 270; TopRightControlsShadowEffect.Opacity = 0.10; TopRightControlsShadowEffect.Color = Colors.Black; }
+            if (TopRightControlsShadowEffect != null) { TopRightControlsShadowEffect.BlurRadius = 26; TopRightControlsShadowEffect.ShadowDepth = 6; TopRightControlsShadowEffect.Direction = 270; TopRightControlsShadowEffect.Opacity = 0.14; TopRightControlsShadowEffect.Color = Color.FromRgb(46, 44, 81); }
         }
         else
         {
@@ -9790,17 +9836,22 @@ public partial class MainWindow : Window
                 TopRightControlsBorder.SetResourceReference(Border.BackgroundProperty, "ThemeSettingsBgBrush");
                 TopRightControlsBorder.SetResourceReference(Border.BorderBrushProperty, "ThemeBorderBrush");
             }
-            if (PlayerPillShadowEffect != null) { PlayerPillShadowEffect.BlurRadius = 26; PlayerPillShadowEffect.ShadowDepth = 7; PlayerPillShadowEffect.Direction = 315; PlayerPillShadowEffect.Opacity = 0.30; PlayerPillShadowEffect.Color = Color.FromRgb(0x22, 0x12, 0x0C); }
+            if (PlayerPillShadowBorder != null)
+            {
+                // 深色主题用纯暗底投射干净悬浮影，不再垫半透明白灰底
+                PlayerPillShadowBorder.Background = FreezeBrush(isPureBlack ? Color.FromRgb(4, 4, 6) : Color.FromRgb(16, 16, 18));
+            }
+            if (PlayerPillShadowEffect != null) { PlayerPillShadowEffect.BlurRadius = 26; PlayerPillShadowEffect.ShadowDepth = 7; PlayerPillShadowEffect.Direction = 270; PlayerPillShadowEffect.Opacity = isPureBlack ? 0.42 : 0.34; PlayerPillShadowEffect.Color = Colors.Black; }
         }
 
-        // 1) 1px 纵向三段式发丝边框 + 顶部高光（深浅主题完全差异化）
+        // 1) 1px 丝滑抗锯齿玻璃发丝边框（浅色 / 纯粹极黑 / 石墨深灰与深色动态全系精调）
         LinearGradientBrush borderBrush;
         if (isLight)
         {
             byte topA = isStrong ? (byte)34 : (byte)26;
             byte midA = isStrong ? (byte)18 : (byte)14;
             byte botA = isStrong ? (byte)22 : (byte)18;
-            Color c = isWarmSand ? Color.FromRgb(28, 24, 20) : Color.FromRgb(0, 0, 0);
+            Color c = isWarmSand ? Color.FromRgb(75, 48, 25) : Color.FromRgb(52, 54, 89);
             borderBrush = new LinearGradientBrush(
                 new GradientStopCollection
                 {
@@ -9812,17 +9863,41 @@ public partial class MainWindow : Window
         }
         else
         {
-            byte topA = isStrong ? (byte)66 : (byte)56;   // ~22%–26% 顶部白色 Inset 高光
-            byte midA = isStrong ? (byte)30 : (byte)26;   // ~10%–12% 在 5% 处快速收束
-            byte botA = isStrong ? (byte)14 : (byte)10;   // ~4%–5% 底部发丝边
-            borderBrush = new LinearGradientBrush(
-                new GradientStopCollection
+            // 深色系统一采用纯中性银白垂直柔光发丝边：彻底消除胶囊左右圆角的偏蓝刺眼白块与毛刺
+            byte rimTop = isPureBlack ? (byte)44 : (byte)54;
+            byte rimShoulder = isPureBlack ? (byte)18 : (byte)24;
+            byte rimMid = isPureBlack ? (byte)13 : (byte)16;
+            byte rimLower = isPureBlack ? (byte)15 : (byte)20;
+            byte rimBot = isPureBlack ? (byte)22 : (byte)28;
+            var rim = new GradientStopCollection
+            {
+                new(Color.FromArgb(rimTop, 255, 255, 255), 0.00),
+                new(Color.FromArgb(rimShoulder, 255, 255, 255), 0.18),
+                new(Color.FromArgb(rimMid, 255, 255, 255), 0.54),
+                new(Color.FromArgb(rimLower, 255, 255, 255), 0.85),
+                new(Color.FromArgb(rimBot, 255, 255, 255), 1.00)
+            };
+            borderBrush = new LinearGradientBrush(rim, new Point(0, 0), new Point(0, 1))
+                { Opacity = isOff ? 0.48 : isStrong ? 1.0 : 0.86 };
+            if (!isOff)
+            {
+                // 极细顶部微光内倒角（0.85px，且在 ClipHost 外部绘制，无裁切毛刺、无对角白月牙）
+                byte innerTop = isPureBlack ? (byte)14 : (byte)18;
+                var inner = new LinearGradientBrush(new GradientStopCollection
                 {
-                    new(Color.FromArgb(topA, 255, 255, 255), 0.00),
-                    new(Color.FromArgb(midA, 255, 255, 255), 0.05),
-                    new(Color.FromArgb(botA, 255, 255, 255), 1.00)
-                },
-                new Point(0, 0), new Point(0, 1));
+                    new(Color.FromArgb(innerTop, 255, 255, 255), 0.00),
+                    new(Color.FromArgb(0, 255, 255, 255), 0.26),
+                    new(Color.FromArgb(0, 255, 255, 255), 1.00)
+                }, new Point(0, 0), new Point(0, 1));
+                inner.Freeze();
+                foreach (var edge in new[] { PlayerPillInnerSpecular, SearchBarInnerSpecular, TopRightControlsInnerSpecular })
+                {
+                    if (edge == null) continue;
+                    edge.BorderBrush = inner;
+                    edge.Visibility = Visibility.Visible;
+                }
+                if (TopRightControlsBorder != null) TopRightControlsBorder.BorderBrush = borderBrush;
+            }
         }
         borderBrush.Freeze();
 
@@ -9848,7 +9923,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                Color baseCol = _settings.ThemePreset == "PureBlack" ? Color.FromRgb(16, 16, 18) : Color.FromRgb(28, 28, 32);
+                Color baseCol = isPureBlack ? Color.FromRgb(14, 14, 16) : isCarbon ? Color.FromRgb(30, 30, 33) : Color.FromRgb(28, 28, 32);
                 SidebarGlassTint.Background = FreezeBrush(Color.FromArgb(236, baseCol.R, baseCol.G, baseCol.B));
                 PlayerPillGlassTint.Background = FreezeBrush(Color.FromArgb(240, baseCol.R, baseCol.G, baseCol.B));
                 if (SearchGlassTint != null) SearchGlassTint.Background = FreezeBrush(Color.FromArgb(210, baseCol.R, baseCol.G, baseCol.B));
@@ -9862,46 +9937,80 @@ public partial class MainWindow : Window
         double opScale = Math.Clamp(_settings.GlassOpacity, 0.20, 1.0);
         static byte ScaleAlpha(byte a, double scale) => (byte)Math.Clamp((int)Math.Round(a * scale), 10, 255);
 
+        // 复用现有裁剪与模糊层，用冻结画刷形成细腻通透的玻璃材质反光。
+        LinearGradientBrush Material(Color tint, byte alpha)
+        {
+            Color Stop(int delta, int lift)
+            {
+                byte Channel(byte c) => (byte)Math.Min(255, c + lift);
+                return Color.FromArgb(ScaleAlpha((byte)Math.Clamp(alpha + delta, 0, 255), opScale),
+                    Channel(tint.R), Channel(tint.G), Channel(tint.B));
+            }
+            var stops = isLight ? new GradientStopCollection
+            {
+                new(Stop(52, 4), 0), new(Stop(8, 2), 0.29),
+                new(Stop(-10, 0), 0.70), new(Stop(21, 3), 1)
+            } : isPureBlack ? new GradientStopCollection
+            {
+                // 纯粹极黑：深邃中性黑曜石烟熏垂直微渐变（无灰白雾斑）
+                new(Stop(10, 7), 0.00),
+                new(Stop(2, 2), 0.22),
+                new(Stop(-6, 0), 0.62),
+                new(Stop(4, 3), 1.00)
+            } : new GradientStopCollection
+            {
+                // 石墨深灰 & 深色动态：干净克制的垂直烟熏微反光（去除旧版 +43/+26 左右对角白雾）
+                new(Stop(12, 10), 0.00),
+                new(Stop(3, 3), 0.24),
+                new(Stop(-6, 0), 0.64),
+                new(Stop(5, 4), 1.00)
+            };
+            var endPoint = isLight ? new Point(0.85, 1) : new Point(0, 1);
+            var brush = new LinearGradientBrush(stops, new Point(0, 0), endPoint);
+            brush.Freeze();
+            return brush;
+        }
+
         if (isLight)
         {
-            // 浅色系：侧栏保持 ~45% 通透白底，底部播放胶囊 35%~45% 高通透，搜索框 68%~75% 奶白高光（随毛玻璃透明度滑杆等比缩放）
-            Color baseCol = isWarmSand ? Color.FromRgb(252, 250, 246) : Color.FromRgb(255, 255, 255);
-            byte sideAlpha = ScaleAlpha(isStrong ? (byte)102 : (byte)115, opScale); // 40% (#66) ~ 45% (#73)
-            SidebarGlassTint.Background = FreezeBrush(Color.FromArgb(sideAlpha, baseCol.R, baseCol.G, baseCol.B));
-
-            // 底部播放栏：高通透 35%~45% 浅白纵向渐变（顶部 #73FFFFFF -> 底部 #59FFFFFF），让专辑环境色与背后滚动封面通透呈现
-            var pillTranslucentBrush = new LinearGradientBrush(
-                Color.FromArgb(ScaleAlpha(isStrong ? (byte)0x66 : (byte)0x73, opScale), baseCol.R, baseCol.G, baseCol.B),
-                Color.FromArgb(ScaleAlpha(isStrong ? (byte)0x4E : (byte)0x59, opScale), baseCol.R, baseCol.G, baseCol.B),
-                new Point(0, 0), new Point(0, 1));
-            pillTranslucentBrush.Freeze();
-            PlayerPillGlassTint.Background = pillTranslucentBrush;
-
-            // 搜索框保持清透奶白高光渐变（#CCFFFFFF -> #ADFFFFFF）
-            byte topAlpha = ScaleAlpha(isStrong ? (byte)0xC0 : (byte)0xCC, opScale);
-            byte botAlpha = ScaleAlpha(isStrong ? (byte)0xA4 : (byte)0xAD, opScale);
-            var searchCreamyBrush = new LinearGradientBrush(
-                Color.FromArgb(topAlpha, baseCol.R, baseCol.G, baseCol.B),
-                Color.FromArgb(botAlpha, baseCol.R, baseCol.G, baseCol.B),
-                new Point(0, 0), new Point(0, 1));
-            searchCreamyBrush.Freeze();
-            if (SearchGlassTint != null) SearchGlassTint.Background = searchCreamyBrush;
+            Color baseCol = isWarmSand ? Color.FromRgb(252, 250, 246) : Color.FromRgb(252, 253, 255);
+            SidebarGlassTint.Background = Material(baseCol, isStrong ? (byte)110 : (byte)142);
+            PlayerPillGlassTint.Background = Material(baseCol, isStrong ? (byte)139 : (byte)155);
+            if (SearchGlassTint != null) SearchGlassTint.Background = Material(baseCol, isStrong ? (byte)148 : (byte)178);
             if (QueueGlassTint != null) QueueGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)128 : (byte)148, opScale), baseCol.R, baseCol.G, baseCol.B));
             if (SettingsGlassTint != null) SettingsGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)154 : (byte)176, opScale), baseCol.R, baseCol.G, baseCol.B));
         }
+        else if (isPureBlack)
+        {
+            // 纯粹极黑：中性黑曜石低雾感烟熏底色
+            Color baseCol = Color.FromRgb(10, 10, 12);
+            SidebarGlassTint.Background = Material(baseCol, isStrong ? (byte)152 : (byte)176);
+            PlayerPillGlassTint.Background = Material(baseCol, isStrong ? (byte)158 : (byte)176);
+            if (SearchGlassTint != null) SearchGlassTint.Background = Material(baseCol, isStrong ? (byte)132 : (byte)154);
+            if (QueueGlassTint != null) QueueGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)166 : (byte)196, opScale), baseCol.R, baseCol.G, baseCol.B));
+            if (SettingsGlassTint != null) SettingsGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)182 : (byte)210, opScale), baseCol.R, baseCol.G, baseCol.B));
+        }
+        else if (isCarbon)
+        {
+            // 石墨深灰：纯中性石墨烟熏玻璃（零偏蓝、零白雾）
+            Color baseCol = Color.FromRgb(24, 24, 27);
+            SidebarGlassTint.Background = Material(baseCol, isStrong ? (byte)142 : (byte)166);
+            PlayerPillGlassTint.Background = Material(baseCol, isStrong ? (byte)148 : (byte)166);
+            if (SearchGlassTint != null) SearchGlassTint.Background = Material(baseCol, isStrong ? (byte)124 : (byte)146);
+            if (QueueGlassTint != null) QueueGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)158 : (byte)190, opScale), baseCol.R, baseCol.G, baseCol.B));
+            if (SettingsGlassTint != null) SettingsGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)172 : (byte)204, opScale), baseCol.R, baseCol.G, baseCol.B));
+        }
         else
         {
-            // 深色系：通透低不透明度暗色底，让 480×270 封面模糊快照与底栏实时滚动内容自然透出
-            Color baseCol = _settings.ThemePreset == "PureBlack" ? Color.FromRgb(12, 12, 16) : Color.FromRgb(20, 20, 28);
-            byte sideAlpha = ScaleAlpha(isStrong ? (byte)124 : (byte)156, opScale);
-            SidebarGlassTint.Background = FreezeBrush(Color.FromArgb(sideAlpha, baseCol.R, baseCol.G, baseCol.B));
-            PlayerPillGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)102 : (byte)126, opScale), baseCol.R, baseCol.G, baseCol.B));
-            if (SearchGlassTint != null) SearchGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)86 : (byte)114, opScale), baseCol.R, baseCol.G, baseCol.B));
+            // 深色动态：通透烟熏暗底，让封面柔光与实时滚动内容自然透出
+            Color baseCol = Color.FromRgb(18, 18, 24);
+            SidebarGlassTint.Background = Material(baseCol, isStrong ? (byte)132 : (byte)158);
+            PlayerPillGlassTint.Background = Material(baseCol, isStrong ? (byte)142 : (byte)158);
+            if (SearchGlassTint != null) SearchGlassTint.Background = Material(baseCol, isStrong ? (byte)114 : (byte)138);
             if (QueueGlassTint != null) QueueGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)150 : (byte)184, opScale), baseCol.R, baseCol.G, baseCol.B));
             if (SettingsGlassTint != null) SettingsGlassTint.Background = FreezeBrush(Color.FromArgb(ScaleAlpha(isStrong ? (byte)166 : (byte)198, opScale), baseCol.R, baseCol.G, baseCol.B));
         }
     }
-
     private void SetGlassLayersVisible(bool visible)
     {
         var vis = visible ? Visibility.Visible : Visibility.Collapsed;
@@ -11362,10 +11471,11 @@ public partial class MainWindow : Window
         if (track.Source != MusicSource.Netease)
             return;
         int actualSecs = Math.Max(playedSeconds, (int)_player.Position.TotalSeconds);
+        int durationSecs = (int)Math.Round(Math.Max(_player.Duration.TotalSeconds, track.DurationMs / 1000.0));
         int threshold = Math.Min(GetScrobbleThresholdSeconds(track), 10);
         if (actualSecs < threshold)
             return;
-        _ = _api.ScrobbleTrackAsync(track.Id, _currentSourcePlaylistId, actualSecs, endReason: "playend");
+        _ = _api.ScrobbleTrackAsync(track.Id, _currentSourcePlaylistId, actualSecs, endReason: "playend", durationSeconds: durationSecs);
     }
 
     private void ReportCurrentTrackDurationIfNeeded()
@@ -11375,13 +11485,14 @@ public partial class MainWindow : Window
             return;
 
         int secs = (int)_player.Position.TotalSeconds;
+        int durationSecs = (int)Math.Round(Math.Max(_player.Duration.TotalSeconds, prev.DurationMs / 1000.0));
         int threshold = GetScrobbleThresholdSeconds(prev);
         if (secs >= threshold)
         {
             _currentPlaySessionScrobbled = true;
             if (prev.Source != MusicSource.Netease)
                 return;
-            _ = _api.ScrobbleTrackAsync(prev.Id, _currentSourcePlaylistId, secs, endReason: "ui");
+            _ = _api.ScrobbleTrackAsync(prev.Id, _currentSourcePlaylistId, secs, endReason: "ui", durationSeconds: durationSecs);
         }
     }
 
@@ -11411,7 +11522,8 @@ public partial class MainWindow : Window
             {
                 _currentPlaySessionScrobbled = true;
                 long sourceId = _currentSourcePlaylistId;
-                var flush = Task.Run(() => _api.ScrobbleTrackAsync(prev.Id, sourceId, secs, endReason: "ui"));
+                int durationSecs = (int)Math.Round(Math.Max(_player.Duration.TotalSeconds, prev.DurationMs / 1000.0));
+                var flush = Task.Run(() => _api.ScrobbleTrackAsync(prev.Id, sourceId, secs, endReason: "interrupt", durationSeconds: durationSecs));
                 flush.Wait(TimeSpan.FromMilliseconds(800));
             }
         }

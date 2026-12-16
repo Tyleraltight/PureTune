@@ -10,6 +10,7 @@ public class NeteaseApiClient : IDisposable
 {
     private const string BaseUrl = "https://music.163.com";
     private const string EapiBaseUrl = "https://interfacepc.music.163.com";
+    private const string ClientLogBaseUrl = "https://clientlog.music.163.com";
     private const string PcAppVersion = "3.1.17.204416";
     private const string PcOsVersion = "Microsoft-Windows-10-Professional-build-19045-64bit";
     private const string PcChannel = "netease";
@@ -207,7 +208,7 @@ public class NeteaseApiClient : IDisposable
         return await SendFormAsync(url, encrypted, WeApiUserAgent, cookies, ct, allowedCodes);
     }
 
-    private async Task<JsonDocument> PostEApiAsync(string apiPath, object payload, CancellationToken ct = default)
+    private async Task<JsonDocument> PostEApiAsync(string apiPath, object payload, CancellationToken ct = default, string? baseUrlOverride = null)
     {
         ct.ThrowIfCancellationRequested();
         var cookies = SessionCookies();
@@ -228,7 +229,7 @@ public class NeteaseApiClient : IDisposable
         outgoing["header"] = header;
         RequestPayloadObserver?.Invoke(apiPath, JsonSerializer.SerializeToElement(outgoing));
         var encrypted = NeteaseCrypto.EncryptEApi(apiPath, JsonSerializer.Serialize(outgoing));
-        return await SendFormAsync(EapiBaseUrl + apiPath.Replace("/api/", "/eapi/"), encrypted,
+        return await SendFormAsync((baseUrlOverride ?? EapiBaseUrl) + apiPath.Replace("/api/", "/eapi/"), encrypted,
             UserAgent, cookies, ct);
     }
 
@@ -1835,9 +1836,12 @@ public class NeteaseApiClient : IDisposable
         return (null, null, 0);
     }
 
-    public async Task<bool> ScrobbleTrackAsync(long songId, long sourceId, int playedSeconds, string endReason = "playend", CancellationToken ct = default)
+    /// <summary>
+    /// 上报开播事件（action=startplay），与播完/切歌时的 play 日志组成完整的官方 PC 客户端收听生命周期。
+    /// </summary>
+    public async Task<bool> ReportStartPlayAsync(long songId, long sourceId, CancellationToken ct = default)
     {
-        if (!CurrentUser.IsLoggedIn || songId <= 0 || playedSeconds < 10)
+        if (!CurrentUser.IsLoggedIn || songId <= 0)
             return false;
 
         try
@@ -1846,25 +1850,83 @@ public class NeteaseApiClient : IDisposable
             {
                 new
                 {
-                    action = "play",
+                    action = "startplay",
                     json = new
                     {
-                        download = 0,
-                        end = string.IsNullOrWhiteSpace(endReason) ? "playend" : endReason,
                         id = songId,
                         sourceId = sourceId > 0 ? sourceId.ToString() : "",
-                        time = playedSeconds,
                         type = "song",
-                        wifi = 0,
-                        source = "list",
+                        source = sourceId > 0 ? "list" : "song",
                         mainsite = 1,
-                        mainsiteWeb = 1,
                         content = ""
                     }
                 }
             };
-
             var logsJson = JsonSerializer.Serialize(logs);
+            using var doc = await PostEApiAsync("/api/feedback/weblog", new { logs = logsJson }, ct, baseUrlOverride: ClientLogBaseUrl);
+            return doc.RootElement.TryGetProperty("code", out var c) && c.GetInt32() == 200;
+        }
+        catch (Exception error) when (CanIgnoreEndpointError(error, ct))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 上报真实收听时长与播放结束事件：优先走官方 PC 客户端 clientlog EAPI 通道，失败自动回退 interfacepc EAPI 与 weapi。
+    /// </summary>
+    public async Task<bool> ScrobbleTrackAsync(long songId, long sourceId, int playedSeconds, string endReason = "playend", int durationSeconds = 0, CancellationToken ct = default)
+    {
+        if (!CurrentUser.IsLoggedIn || songId <= 0 || playedSeconds < 10)
+            return false;
+
+        int clampedSeconds = durationSeconds > 0
+            ? Math.Clamp(playedSeconds, 10, durationSeconds)
+            : playedSeconds;
+
+        var logs = new[]
+        {
+            new
+            {
+                action = "play",
+                json = new
+                {
+                    download = 0,
+                    end = string.IsNullOrWhiteSpace(endReason) ? "playend" : endReason,
+                    id = songId,
+                    sourceId = sourceId > 0 ? sourceId.ToString() : "",
+                    time = clampedSeconds,
+                    type = "song",
+                    wifi = 0,
+                    source = sourceId > 0 ? "list" : "song",
+                    mainsite = 1,
+                    content = ""
+                }
+            }
+        };
+        var logsJson = JsonSerializer.Serialize(logs);
+
+        // 1. 首选官方 PC 客户端专用日志通道：https://clientlog.music.163.com/eapi/feedback/weblog
+        try
+        {
+            using var doc = await PostEApiAsync("/api/feedback/weblog", new { logs = logsJson }, ct, baseUrlOverride: ClientLogBaseUrl);
+            if (doc.RootElement.TryGetProperty("code", out var c) && c.GetInt32() == 200)
+                return true;
+        }
+        catch (Exception error) when (CanIgnoreEndpointError(error, ct)) { }
+
+        // 2. 回退 interfacepc EAPI 通道
+        try
+        {
+            using var doc = await PostEApiAsync("/api/feedback/weblog", new { logs = logsJson }, ct);
+            if (doc.RootElement.TryGetProperty("code", out var c) && c.GetInt32() == 200)
+                return true;
+        }
+        catch (Exception error) when (CanIgnoreEndpointError(error, ct)) { }
+
+        // 3. 最后兜底旧版 weapi 通道
+        try
+        {
             using var doc = await PostWeApiAsync("/weapi/feedback/weblog", new { logs = logsJson }, ct);
             return doc.RootElement.TryGetProperty("code", out var c) && c.GetInt32() == 200;
         }
