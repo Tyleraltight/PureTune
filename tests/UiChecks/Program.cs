@@ -337,8 +337,10 @@ internal static class Program
             Source = card
         };
         card!.RaiseEvent(rightClick);
-        Check(rightClick.Handled && fixture.Control<TextBlock>("ArtistSongMenuTitle").Text == "Top One",
-            "right-click hookup populates artist song menu title");
+        Check(rightClick.Handled &&
+              fixture.Control<TextBlock>("ArtistSongMenuTitle").Text == "Top One" &&
+              fixture.Control<Button>("ArtistSongMenuOpenAlbumBtn").Visibility == Visibility.Visible,
+            "right-click hookup populates artist song menu title and shows view-album");
         popup!.IsOpen = false;
         Console.WriteLine("PASS ArtistTopSongsGrid: template loads, card materializes, right-click hookup populates themed popup");
     }

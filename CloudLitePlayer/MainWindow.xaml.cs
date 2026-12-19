@@ -3580,6 +3580,13 @@ public partial class MainWindow : Window
         else
             ArtistSongMenuLikeIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ThemeIconFill");
 
+        bool hasAlbum = track.Source == MusicSource.QQ
+            ? !string.IsNullOrWhiteSpace(track.ExternalAlbumId)
+            : (!string.IsNullOrWhiteSpace(track.Album) || track.AlbumId > 0);
+        var albumVisibility = hasAlbum ? Visibility.Visible : Visibility.Collapsed;
+        ArtistSongMenuAlbumDivider.Visibility = albumVisibility;
+        ArtistSongMenuOpenAlbumBtn.Visibility = albumVisibility;
+
         ArtistSongMenuPopup.IsOpen = true;
     }
 
@@ -3589,12 +3596,28 @@ public partial class MainWindow : Window
         _artistMenuAnchor = null;
     }
 
-    private async void ArtistSongMenuPlayNow_Click(object sender, RoutedEventArgs e)
+    private async void ArtistSongMenuOpenAlbum_Click(object sender, RoutedEventArgs e)
     {
         var track = _artistMenuTrack;
         ArtistSongMenuPopup.IsOpen = false;
-        if (track != null)
-            await PlayArtistTopSongAsync(track);
+        if (track == null)
+            return;
+
+        if (track.Source == MusicSource.QQ && !string.IsNullOrWhiteSpace(track.ExternalAlbumId))
+        {
+            await OpenAlbumAsync(new AlbumItem
+            {
+                Source = MusicSource.QQ,
+                ExternalId = track.ExternalAlbumId,
+                Id = track.AlbumId,
+                Name = track.Album,
+                ArtistName = track.Artists,
+                CoverUrl = track.CoverUrl
+            });
+            return;
+        }
+
+        await OpenAlbumFromTrackAsync(track);
     }
 
     private void ArtistSongMenuPlayNext_Click(object sender, RoutedEventArgs e)
