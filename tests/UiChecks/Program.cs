@@ -320,6 +320,8 @@ internal static class Program
         Check(grid.ItemTemplate != null, "artist top songs grid defines a DataTemplate");
         var method = typeof(MainWindow).GetMethod("ArtistTopSongCard_RightClick", InstanceMembers);
         Check(method != null, "artist top songs right-click handler exists");
+        var popup = fixture.Control<System.Windows.Controls.Primitives.Popup>("ArtistSongMenuPopup");
+        Check(popup != null, "themed artist song menu popup exists in XAML");
         grid.ItemsSource = new[] { Track(MusicSource.Netease, 901, "Top One") };
         grid.Measure(new Size(640, 220));
         grid.Arrange(new Rect(0, 0, 640, 220));

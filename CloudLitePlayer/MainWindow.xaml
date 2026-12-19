@@ -4886,6 +4886,80 @@
             </Grid>
         </Popup>
 
+        <!-- Theme-Aware Artist Top Song Context Menu Popup -->
+        <Popup x:Name="ArtistSongMenuPopup" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" Placement="MousePoint"
+               Closed="ArtistSongMenuPopup_Closed">
+            <Grid Width="216" Margin="12,8,12,16">
+                <Border Background="{DynamicResource ThemeSettingsBgBrush}" CornerRadius="14" CacheMode="BitmapCache" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" BlurRadius="24" ShadowDepth="6" Opacity="0.22"/>
+                    </Border.Effect>
+                </Border>
+                <Border Background="{DynamicResource ThemeSettingsBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
+                        BorderThickness="1" CornerRadius="14" Padding="6" RenderOptions.ClearTypeHint="Enabled">
+                    <StackPanel>
+                        <TextBlock x:Name="ArtistSongMenuTitle" Text="" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ThemeTextPrimary}" TextTrimming="CharacterEllipsis" Margin="10,6,10,2"/>
+                        <TextBlock x:Name="ArtistSongMenuSub" Text="" FontSize="10.5"
+                                   Foreground="{DynamicResource ThemeTextSecondary}" TextTrimming="CharacterEllipsis" Margin="10,0,10,6"/>
+                        <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="6,0,6,4"/>
+
+                        <Button Style="{StaticResource NavButtonStyle}" Height="32" Padding="10,0" HorizontalContentAlignment="Left"
+                                Click="ArtistSongMenuPlayNow_Click">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Viewbox Width="13" Height="13" Margin="0,0,10,0">
+                                    <Path Data="{StaticResource IconPlayGeometry}" Fill="{DynamicResource ThemeIconFill}" Stretch="Uniform"/>
+                                </Viewbox>
+                                <TextBlock Text="立即播放" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource NavButtonStyle}" Height="32" Padding="10,0" Margin="0,2,0,0" HorizontalContentAlignment="Left"
+                                Click="ArtistSongMenuPlayNext_Click">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Canvas Width="14" Height="14" Margin="0,0,10,0">
+                                    <Path Data="M 2,3.5 L 11.5,3.5 M 2,7 L 11.5,7 M 2,10.5 L 6.5,10.5"
+                                          Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="1.35"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    <Path Data="M 8.8,8.5 L 12.6,10.7 L 8.8,12.9 Z"
+                                          Fill="{DynamicResource ThemeIconFill}"/>
+                                </Canvas>
+                                <TextBlock Text="下一首播放" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="6,4,6,4"/>
+
+                        <Button Style="{StaticResource NavButtonStyle}" Height="32" Padding="10,0" HorizontalContentAlignment="Left"
+                                Click="ArtistSongMenuToggleLike_Click">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Viewbox Width="13.5" Height="13.5" Margin="0,0,10,0">
+                                    <Path x:Name="ArtistSongMenuLikeIcon" Data="{StaticResource IconHeartOutlineGeometry}"
+                                          Fill="{DynamicResource ThemeIconFill}" Stretch="Uniform"/>
+                                </Viewbox>
+                                <TextBlock x:Name="ArtistSongMenuLikeText" Text="喜欢" FontSize="12.5"
+                                           Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource NavButtonStyle}" Height="32" Padding="10,0" Margin="0,2,0,0" HorizontalContentAlignment="Left"
+                                Click="ArtistSongMenuAddToPlaylist_Click">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Viewbox Width="13.5" Height="13.5" Margin="0,0,10,0">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="M4,6.5 H16 M4,12 H12 M4,17.5 H11 M17.5,12 V20 M13.5,16 H21.5"
+                                              Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock Text="收藏到歌单" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Popup>
+
         <!-- Theme-Aware Audio Output Device Selector Popup -->
         <Popup x:Name="AudioDevicePopup" StaysOpen="False" AllowsTransparency="True" PopupAnimation="None" Placement="Bottom" VerticalOffset="4">
             <Grid Width="296" Margin="12,4,12,16">

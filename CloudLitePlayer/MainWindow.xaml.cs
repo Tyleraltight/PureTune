@@ -3558,33 +3558,68 @@ public partial class MainWindow : Window
         await PlayTrackAsync(track);
     }
 
+    private TrackItem? _artistMenuTrack;
+    private FrameworkElement? _artistMenuAnchor;
+
     private void ArtistTopSongCard_RightClick(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not FrameworkElement fe || fe.Tag is not TrackItem track)
+        if (sender is not FrameworkElement fe || fe.Tag is not TrackItem track || ArtistSongMenuPopup == null)
             return;
         e.Handled = true;
 
-        var menu = new ContextMenu { PlacementTarget = fe };
+        _artistMenuTrack = track;
+        _artistMenuAnchor = fe;
+        ArtistSongMenuTitle.Text = track.Name;
+        ArtistSongMenuSub.Text = string.IsNullOrWhiteSpace(track.Album) ? track.Artists : track.Album;
+        bool liked = track.IsLiked;
+        ArtistSongMenuLikeText.Text = liked ? "取消喜欢" : "喜欢";
+        if (Application.Current.Resources[liked ? "IconHeartFilledGeometry" : "IconHeartOutlineGeometry"] is Geometry geo)
+            ArtistSongMenuLikeIcon.Data = geo;
+        if (liked)
+            ArtistSongMenuLikeIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ThemeAccentBrush");
+        else
+            ArtistSongMenuLikeIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ThemeIconFill");
 
-        var playNow = new MenuItem { Header = "立即播放" };
-        playNow.Click += async (_, _) => await PlayArtistTopSongAsync(track);
+        ArtistSongMenuPopup.IsOpen = true;
+    }
 
-        var playNext = new MenuItem { Header = "下一首播放", Tag = track };
-        playNext.Click += RowPlayNextBtn_Click;
+    private void ArtistSongMenuPopup_Closed(object? sender, EventArgs e)
+    {
+        _artistMenuTrack = null;
+        _artistMenuAnchor = null;
+    }
 
-        var toggleLike = new MenuItem { Header = track.IsLiked ? "取消喜欢" : "喜欢", Tag = track };
-        toggleLike.Click += RowLikeBtn_Click;
+    private async void ArtistSongMenuPlayNow_Click(object sender, RoutedEventArgs e)
+    {
+        var track = _artistMenuTrack;
+        ArtistSongMenuPopup.IsOpen = false;
+        if (track != null)
+            await PlayArtistTopSongAsync(track);
+    }
 
-        var addToPlaylist = new MenuItem { Header = "收藏到歌单" };
-        addToPlaylist.Click += (_, _) => OpenAddToPlaylistPopup(fe, track);
+    private void ArtistSongMenuPlayNext_Click(object sender, RoutedEventArgs e)
+    {
+        var track = _artistMenuTrack;
+        ArtistSongMenuPopup.IsOpen = false;
+        if (track != null)
+            RowPlayNextBtn_Click(new FrameworkElement { Tag = track }, new RoutedEventArgs());
+    }
 
-        menu.Items.Add(playNow);
-        menu.Items.Add(playNext);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(toggleLike);
-        menu.Items.Add(addToPlaylist);
-        menu.Closed += (_, _) => menu.Items.Clear();
-        menu.IsOpen = true;
+    private void ArtistSongMenuToggleLike_Click(object sender, RoutedEventArgs e)
+    {
+        var track = _artistMenuTrack;
+        ArtistSongMenuPopup.IsOpen = false;
+        if (track != null)
+            RowLikeBtn_Click(new FrameworkElement { Tag = track }, new RoutedEventArgs());
+    }
+
+    private void ArtistSongMenuAddToPlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        var track = _artistMenuTrack;
+        var anchor = _artistMenuAnchor;
+        ArtistSongMenuPopup.IsOpen = false;
+        if (track != null && anchor != null)
+            OpenAddToPlaylistPopup(anchor, track);
     }
 
     private List<AlbumItem> _currentArtistAllAlbums = [];
