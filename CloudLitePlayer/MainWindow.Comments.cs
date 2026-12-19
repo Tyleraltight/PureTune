@@ -73,6 +73,9 @@ public partial class MainWindow
             CommentsOverlayHost.Content = overlay;
         }
 
+        SetImmersiveCursorHidden(false);
+        SetImmersiveIdleState(false);
+        _idleHideTimer?.Stop();
         CommentsOverlayHost.Visibility = Visibility.Visible;
         _ = _commentsOverlay.SetTargetAsync(target);
     }
@@ -90,6 +93,8 @@ public partial class MainWindow
             CommentsOverlayHost.Content = null;
             CommentsOverlayHost.Visibility = Visibility.Collapsed;
         }
+        if (_isLyricsViewOpen && _idleHideTimer != null)
+            SyncImmersiveAutoHideTimer();
     }
 
     private Task<CommentPageResult> FetchCommentsForOverlayAsync(

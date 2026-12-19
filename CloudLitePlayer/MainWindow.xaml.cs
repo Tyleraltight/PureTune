@@ -362,7 +362,7 @@ public partial class MainWindow : Window
         _idleHideTimer.Tick += (_, _) =>
         {
             _idleHideTimer.Stop();
-            if (_isLyricsViewOpen && !_isDraggingSlider && ShouldAutoHideImmersiveControlsNow)
+            if (_isLyricsViewOpen && !_isDraggingSlider && !IsCommentsOverlayOpen && ShouldAutoHideImmersiveControlsNow)
             {
                 SetImmersiveIdleState(true);
             }
@@ -7405,6 +7405,7 @@ public partial class MainWindow : Window
     private bool _isCoverFocusMode;
 
     private bool ShouldAutoHideImmersiveControlsNow =>
+        !IsCommentsOverlayOpen &&
         _settings.AutoHideImmersiveControls &&
         (_isCoverFocusMode ? _settings.AutoHideOnCoverFocusPage : _settings.AutoHideOnLyricsPage);
 
@@ -8815,7 +8816,7 @@ public partial class MainWindow : Window
         const int WM_ENTERSIZEMOVE = 0x0231;
         const int WM_EXITSIZEMOVE = 0x0232;
 
-        if (msg == WM_SETCURSOR && _isImmersiveCursorHidden && _isLyricsViewOpen)
+        if (msg == WM_SETCURSOR && _isImmersiveCursorHidden && _isLyricsViewOpen && !IsCommentsOverlayOpen)
         {
             // 与 PotPlayer / VLC 看视频同款 Win32 底层隐藏指针，覆盖标题栏与所有子控件，静止不闪烁
             SetCursor(IntPtr.Zero);

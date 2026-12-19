@@ -340,6 +340,12 @@ internal static class Program
         host.Content = overlay;
         host.Visibility = Visibility.Visible;
 
+        var settings = (AppSettings)Get(window, "_settings")!;
+        settings.AutoHideImmersiveControls = true;
+        settings.AutoHideOnLyricsPage = true;
+        Check(!(bool)typeof(MainWindow).GetProperty("ShouldAutoHideImmersiveControlsNow", InstanceMembers)!.GetValue(window)!,
+            "opening comments suppresses immersive auto-hide and cursor hiding");
+
         var target = new CommentTarget(MusicSource.Netease, CommentTargetType.Song, 186016, "", "晴天", "周杰伦");
         var firstLoad = overlay.SetTargetAsync(target);
         PumpUntil(() => firstLoad.IsCompleted);
