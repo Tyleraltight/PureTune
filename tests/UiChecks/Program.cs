@@ -318,8 +318,6 @@ internal static class Program
         var window = fixture.Window;
         var grid = fixture.Control<ItemsControl>("ArtistTopSongsGrid");
         Check(grid.ItemTemplate != null, "artist top songs grid defines a DataTemplate");
-        var method = typeof(MainWindow).GetMethod("ArtistTopSongCard_RightClick", InstanceMembers);
-        Check(method != null, "artist top songs right-click handler exists");
         var popup = fixture.Control<System.Windows.Controls.Primitives.Popup>("ArtistSongMenuPopup");
         Check(popup != null, "themed artist song menu popup exists in XAML");
         grid.ItemsSource = new[] { Track(MusicSource.Netease, 901, "Top One") };
@@ -328,7 +326,21 @@ internal static class Program
         grid.UpdateLayout();
         var container = grid.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
         Check(container != null, "artist top song card materializes cleanly");
-        Console.WriteLine("PASS ArtistTopSongsGrid: template loads, card materializes, right-click handler wired");
+        var card = System.Windows.Media.VisualTreeHelper.GetChildrenCount(container!) > 0
+            ? System.Windows.Media.VisualTreeHelper.GetChild(container!, 0) as Border
+            : null;
+        Check(card != null && card.Name == "ArtistTopCard", "ArtistTopCard visual exists inside template");
+        var rightClick = new System.Windows.Input.MouseButtonEventArgs(
+            System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Right)
+        {
+            RoutedEvent = UIElement.MouseRightButtonUpEvent,
+            Source = card
+        };
+        card!.RaiseEvent(rightClick);
+        Check(rightClick.Handled && fixture.Control<TextBlock>("ArtistSongMenuTitle").Text == "Top One",
+            "right-click hookup populates artist song menu title");
+        popup!.IsOpen = false;
+        Console.WriteLine("PASS ArtistTopSongsGrid: template loads, card materializes, right-click hookup populates themed popup");
     }
 
     private static void PumpUntil(Func<bool> completed)
