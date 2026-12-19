@@ -2642,6 +2642,183 @@ public sealed class QQMusicApiClient : IDisposable
             ? GetInt(o, inner)
             : 0;
 
+    /// <summary>
+    /// On-demand comment query for QQ Music songs and albums using music.globalComment.CommentRead.
+    /// Keeps no in-memory cache so closed views retain zero comment data.
+    /// </summary>
+    public async Task<CommentPageResult> GetCommentsAsync(
+        CommentTargetType targetType,
+        long numericId,
+        string? externalMid,
+        CommentSortMode sortMode,
+        int pageIndex = 0,
+        int pageSize = 20,
+        string? cursor = null,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        pageIndex = Math.Max(0, pageIndex);
+        pageSize = Math.Clamp(pageSize, 1, 30);
+
+        long resolvedId = numericId > 0 ? numericId : 0;
+        if (resolvedId <= 0 && !string.IsNullOrWhiteSpace(externalMid))
+        {
+            resolvedId = await ResolveCommentBizIdAsync(targetType, externalMid.Trim(), ct);
+        }
+
+        if (resolvedId <= 0)
+            return new CommentPageResult([], 0, false, string.Empty, pageIndex);
+
+        int bizType = targetType == CommentTargetType.Album ? 2 : 1;
+        string bizId = resolvedId.ToString();
+        string method = sortMode == CommentSortMode.Hot ? "GetHotCommentList" : "GetNewCommentList";
+        var param = new Dictionary<string, object?>
+        {
+            ["BizType"] = bizType,
+            ["BizId"] = bizId,
+            ["LastCommentSeqNo"] = cursor ?? string.Empty,
+            ["PageSize"] = pageSize,
+            ["PageNum"] = pageIndex,
+            ["PicEnable"] = 0
+        };
+        if (sortMode == CommentSortMode.Hot)
+        {
+            // Verified against live musicu.fcg: HotType=1 returns hot comments; HotType=2 returns empty.
+            param["HotType"] = 1;
+            param["WithAirborne"] = 0;
+        }
+        else
+        {
+            param["HashTagID"] = string.Empty;
+        }
+
+        try
+        {
+            using var doc = await PostWebPublicAsync("music.globalComment.CommentRead", method, param, ct);
+            if (GetInt(doc.RootElement, "req_1", "code") != 0 ||
+                !TryPath(doc.RootElement, out var listEl, "req_1", "data", "CommentList"))
+            {
+                return new CommentPageResult([], 0, false, string.Empty, pageIndex);
+            }
+
+            int total = GetInt(listEl, "Total");
+            var items = new List<CommentItem>();
+            string nextCursor = string.Empty;
+            foreach (var el in Children(listEl, "Comments"))
+            {
+                string seqNo = GetString(el, "SeqNo");
+                if (!string.IsNullOrWhiteSpace(seqNo))
+                    nextCursor = seqNo;
+
+                var parsed = ParseQqComment(el);
+                if (parsed != null)
+                    items.Add(parsed);
+            }
+
+            bool hasMore = items.Count >= pageSize &&
+                           !string.IsNullOrEmpty(nextCursor) &&
+                           (total <= 0 || (long)(pageIndex + 1) * pageSize < total);
+            return new CommentPageResult(items, total, hasMore, nextCursor, pageIndex);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return new CommentPageResult([], 0, false, string.Empty, pageIndex);
+        }
+    }
+
+    private async Task<long> ResolveCommentBizIdAsync(CommentTargetType targetType, string mid, CancellationToken ct)
+    {
+        try
+        {
+            if (targetType == CommentTargetType.Album)
+            {
+                using var doc = await PostWebPublicAsync(
+                    "music.musichallAlbum.AlbumInfoServer",
+                    "GetAlbumDetail",
+                    new Dictionary<string, object?> { ["albumMid"] = mid },
+                    ct);
+                if (TryPath(doc.RootElement, out var basic, "req_1", "data", "basicInfo"))
+                    return GetLong(basic, "albumID");
+            }
+            else
+            {
+                using var doc = await PostPublicAsync(
+                    "music.pf_song_detail_svr",
+                    "get_song_detail_yqq",
+                    new Dictionary<string, object?> { ["song_mid"] = mid, ["song_id"] = 0 },
+                    ct);
+                if (TryPath(doc.RootElement, out var ti, "req_1", "data", "track_info"))
+                    return GetLong(ti, "id");
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+        }
+        return 0;
+    }
+
+    private static CommentItem? ParseQqComment(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return null;
+        string content = GetString(el, "Content").Trim();
+        if (content.Length == 0) return null;
+
+        string id = GetString(el, "CmId");
+        string nickname = GetString(el, "Nick");
+        string avatar = GetString(el, "Avatar");
+        if (avatar.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            avatar = "https://" + avatar[7..];
+
+        long pubTimeSec = GetLong(el, "PubTime");
+        long timeMs = pubTimeSec > 0 ? pubTimeSec * 1000L : 0;
+        int praiseNum = GetInt(el, "PraiseNum");
+        int replyCount = GetInt(el, "ReplyCnt");
+        string location = GetString(el, "Location");
+        string timeText = CommentText.FormatTime(timeMs);
+
+        string repliedSummary = string.Empty;
+        foreach (var path in new[] { "RepliedComments", "SubComments" })
+        {
+            foreach (var sub in Children(el, path))
+            {
+                string subContent = GetString(sub, "Content").Trim();
+                if (subContent.Length == 0) continue;
+                string subNick = GetString(sub, "Nick");
+                string raw = string.IsNullOrWhiteSpace(subNick)
+                    ? subContent
+                    : $"{subNick}：{subContent}";
+                repliedSummary = CommentText.TruncateSingleLine(raw);
+                break;
+            }
+            if (repliedSummary.Length > 0) break;
+        }
+
+        return new CommentItem
+        {
+            CommentId = id,
+            Nickname = nickname,
+            AvatarUrl = avatar,
+            InitialText = CommentText.FirstGlyph(nickname),
+            Content = content,
+            TimeMs = timeMs,
+            TimeText = timeText,
+            LikedCount = praiseNum,
+            LikedCountText = CommentText.FormatCount(praiseNum),
+            ReplyCount = replyCount,
+            Location = location,
+            RepliedSummary = repliedSummary,
+            MetaLine = CommentText.BuildMetaLine(timeText, location, replyCount)
+        };
+    }
+
     public void Dispose() => _http.Dispose();
 }
 

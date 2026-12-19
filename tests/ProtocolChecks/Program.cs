@@ -805,6 +805,7 @@ internal static partial class Program
                 }
             });
             await RunSongUrlRefreshChecks();
+            await RunCommentProtocolChecks();
             await RunAudioChecks();
             Console.WriteLine($"{_passed} checks passed; all HTTP was handled in memory.");
             return 0;

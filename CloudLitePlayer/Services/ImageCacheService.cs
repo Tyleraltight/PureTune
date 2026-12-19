@@ -503,6 +503,76 @@ public sealed class ImageCacheService : IDisposable
         return removed;
     }
 
+    private const int MaxTransientImageBytes = 256 * 1024;
+
+    /// <summary>
+    /// Fetches a small transient image (e.g. comment avatar) using existing HTTP pools.
+    /// Never reads or writes RAM LRU pools or disk cache so playlist covers remain untouched.
+    /// </summary>
+    internal async Task<byte[]?> FetchTransientImageBytesAsync(string? url, CancellationToken ct = default)
+    {
+        if (!IsAllowedTransientAvatarUrl(url, out var uri)) return null;
+
+        foreach (var client in new[] { _http, _directHttp })
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+                using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
+                    .ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) continue;
+                if (resp.Content.Headers.ContentLength is long len && len > MaxTransientImageBytes)
+                    return null;
+
+                await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                using var ms = new MemoryStream(capacity: 8 * 1024);
+                var buffer = new byte[8192];
+                int read;
+                while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                {
+                    if (ms.Length + read > MaxTransientImageBytes)
+                        return null;
+                    ms.Write(buffer, 0, read);
+                }
+                return ms.Length > 0 ? ms.ToArray() : null;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+            }
+        }
+        return null;
+    }
+
+    private static bool IsAllowedTransientAvatarUrl(string? url, out Uri uri)
+    {
+        uri = null!;
+        if (string.IsNullOrWhiteSpace(url) ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var candidate) ||
+            candidate.Scheme is not ("https" or "http") ||
+            !candidate.IsDefaultPort ||
+            candidate.UserInfo.Length != 0)
+            return false;
+
+        string host = candidate.IdnHost;
+        bool allowed = IsHostOrSubdomain(host, "music.126.net") ||
+                       IsHostOrSubdomain(host, "y.qq.com") ||
+                       IsHostOrSubdomain(host, "qlogo.cn") ||
+                       IsHostOrSubdomain(host, "gtimg.cn");
+        if (!allowed) return false;
+
+        uri = candidate;
+        return true;
+    }
+
+    private static bool IsHostOrSubdomain(string host, string domain) =>
+        host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
+
     public void Dispose()
     {
         _http.Dispose();

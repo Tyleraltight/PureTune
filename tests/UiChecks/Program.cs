@@ -4,10 +4,13 @@ using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CloudLitePlayer;
 using CloudLitePlayer.Models;
 using CloudLitePlayer.Services;
+using CloudLitePlayer.Views;
 
 internal static class Program
 {
@@ -48,6 +51,7 @@ internal static class Program
             Run(nameof(CheckTrackChanges), CheckTrackChanges);
             Run(nameof(CheckZeroTrackChanges), CheckZeroTrackChanges);
             Run(nameof(CheckPlaybackOrderChanged), CheckPlaybackOrderChanged);
+            Run(nameof(CheckCommentsOverlayMemoryInvariants), CheckCommentsOverlayMemoryInvariants);
             if (failures != 0)
             {
                 Console.Error.WriteLine($"UI checks failed ({failures} groups, {_checks} assertions passed).");
@@ -310,6 +314,99 @@ internal static class Program
             Set(player, "_playWhenReady", false);
         }
         Console.WriteLine("PASS real MainWindow reconnect: pending intent, backoff pause, seek cancellation and new position; no music HTTP");
+    }
+
+    private static void CheckCommentsOverlayMemoryInvariants(WindowFixture fixture)
+    {
+        var window = fixture.Window;
+        var host = fixture.Control<ContentControl>("CommentsOverlayHost");
+        Check(host.Content == null && host.Visibility == Visibility.Collapsed,
+            "comments host starts empty and collapsed");
+
+        var overlay = new CommentsOverlay((target, sort, pageIndex, pageSize, cursor, ct) =>
+        {
+            var items = Enumerable.Range(0, pageSize).Select(i => new CommentItem
+            {
+                CommentId = $"{pageIndex}-{i}",
+                Nickname = $"User{pageIndex}_{i}",
+                InitialText = "U",
+                Content = $"Comment body page {pageIndex} row {i}",
+                MetaLine = "12-19 12:00"
+            }).ToList();
+            return Task.FromResult(new CommentPageResult(items, 500, HasMore: true, NextCursor: $"cur-{pageIndex}", PageIndex: pageIndex));
+        }, ultraLowMemoryMode: true);
+
+        Set(window, "_commentsOverlay", overlay);
+        host.Content = overlay;
+        host.Visibility = Visibility.Visible;
+
+        var target = new CommentTarget(MusicSource.Netease, CommentTargetType.Song, 186016, "", "晴天", "周杰伦");
+        var firstLoad = overlay.SetTargetAsync(target);
+        PumpUntil(() => firstLoad.IsCompleted);
+        firstLoad.GetAwaiter().GetResult();
+        Check(overlay.RetainedCount == CommentsOverlay.PageSize, "initial page retains 20 comments");
+
+        for (int p = 1; p < 7; p++)
+        {
+            var next = overlay.LoadNextPageForTestOrActionAsync();
+            PumpUntil(() => next.IsCompleted);
+            next.GetAwaiter().GetResult();
+            Check(overlay.RetainedCount <= CommentsOverlay.MaxRetainedItems,
+                $"retained count stays capped at {CommentsOverlay.MaxRetainedItems} after page {p}");
+        }
+        // 5 pages fill 100 -> page 6 clears window to 20 -> page 7 reaches 40
+        Check(overlay.RetainedCount == 40, "window rollover drops previous 100 items cleanly");
+
+        overlay.Measure(new Size(800, 500));
+        overlay.Arrange(new Rect(0, 0, 800, 500));
+        overlay.UpdateLayout();
+        var list = (ListBox)overlay.FindName("CommentsList")!;
+        Check(list.ItemContainerGenerator.ContainerFromIndex(0) != null &&
+              list.ItemContainerGenerator.ContainerFromIndex(39) == null,
+            "comments ListBox virtualizes off-screen rows");
+
+        using (var pool = new CommentAvatarPool())
+        {
+            var png = CreateTinyPngBytes();
+            for (int i = 0; i < 40; i++)
+            {
+                var bmp = new BitmapImage();
+                using var ms = new System.IO.MemoryStream(png);
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = CommentAvatarPool.DecodeSize;
+                bmp.DecodePixelHeight = CommentAvatarPool.DecodeSize;
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+                bmp.Freeze();
+                pool.Put($"https://p1.music.126.net/avatar-{i}.jpg", bmp);
+            }
+            Check(pool.CachedCount == CommentAvatarPool.MaxEntries,
+                $"avatar pool caps entries at {CommentAvatarPool.MaxEntries}");
+            pool.Clear();
+            Check(pool.CachedCount == 0, "avatar pool Clear empties cached bitmaps");
+        }
+
+        Call(window, "CloseCommentsOverlay");
+        Check(Get(window, "_commentsOverlay") == null &&
+              host.Content == null &&
+              host.Visibility == Visibility.Collapsed &&
+              overlay.RetainedCount == 0 &&
+              overlay.CachedAvatarCount == 0,
+            "CloseCommentsOverlay disposes overlay and clears host");
+        Console.WriteLine("PASS CommentsOverlay: lazy host, 100-item cap rollover, virtualization, 28-entry avatar pool cap and full dispose");
+    }
+
+    private static byte[] CreateTinyPngBytes()
+    {
+        var wb = new WriteableBitmap(2, 2, 96, 96, PixelFormats.Bgra32, null);
+        byte[] pixels = new byte[2 * 2 * 4];
+        wb.WritePixels(new Int32Rect(0, 0, 2, 2), pixels, 8, 0);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(wb));
+        using var ms = new System.IO.MemoryStream();
+        encoder.Save(ms);
+        return ms.ToArray();
     }
 
     private static void PumpUntil(Func<bool> completed)

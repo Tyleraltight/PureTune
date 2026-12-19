@@ -326,6 +326,12 @@
                                                     <TextBlock x:Name="CollectAlbumText" Text="收藏专辑" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </Button>
+                                            <Button x:Name="AlbumCommentsBtn" Margin="10,0,0,0" Padding="16,8" Visibility="Collapsed"
+                                                    Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                    ToolTip="查看专辑评论"
+                                                    Style="{StaticResource IconButtonStyle}" Click="AlbumCommentsBtn_Click">
+                                                <TextBlock Text="专辑评论" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            </Button>
                                             <Button x:Name="LocalAddFilesBtn" Margin="10,0,0,0" Padding="14,8" Visibility="Collapsed"
                                                     Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
                                                     ToolTip="导入本地无加密音频（MP3 / FLAC / WAV / M4A / AAC / OGG / OPUS）"
@@ -3095,6 +3101,17 @@
                                 </Viewbox>
                             </Button>
 
+                            <Button x:Name="MiniCommentsBtn" Width="30" Height="30" Margin="1,0"
+                                    ToolTip="查看当前歌曲评论" Style="{StaticResource IconButtonStyle}" Click="CurrentTrackCommentsBtn_Click">
+                                <Viewbox Width="14.5" Height="14.5">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="M21,11.5 A8.5,7.5 0 0 1 12.5,19 A9.2,9.2 0 0 1 8.2,18 L3.5,19.5 L4.8,15.5 A7.4,7.4 0 0 1 4,11.5 A8.5,7.5 0 0 1 12.5,4 A8.5,7.5 0 0 1 21,11.5 Z"
+                                              Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="1.9"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                    </Canvas>
+                                </Viewbox>
+                            </Button>
+
                             <Button x:Name="QueueBtn" Width="32" Height="30" Margin="1,0,0,0"
                                     ToolTip="待播清单 / 播放队列" Style="{StaticResource IconButtonStyle}" Click="QueueBtn_Click">
                                 <Viewbox Width="15" Height="15">
@@ -3741,6 +3758,23 @@
                             </ControlTemplate>
                         </Button.Template>
                         <TextBlock x:Name="WordByWordLyricsBtnText" Text="逐词 · 开" FontSize="12" FontWeight="SemiBold" Foreground="#FFFFFFFF"/>
+                    </Button>
+                    <Button x:Name="ImmersiveCommentsBtn" Margin="8,0,0,0" VerticalAlignment="Center"
+                            Height="28" Padding="11,0" Cursor="Hand"
+                            Background="#38FFFFFF" BorderBrush="#52FFFFFF"
+                            ToolTip="查看当前歌曲评论"
+                            Click="CurrentTrackCommentsBtn_Click">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Bd"
+                                        Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="1" CornerRadius="14" Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                            </ControlTemplate>
+                        </Button.Template>
+                        <TextBlock Text="评论" FontSize="12" FontWeight="SemiBold" Foreground="#FFFFFFFF"/>
                     </Button>
                 </StackPanel>
                 <Border HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -5227,6 +5261,9 @@
                 </Border>
             </Grid>
         </Grid>
+
+        <!-- Lazy-instantiated Comments Drawer Host (zero visual tree cost when closed) -->
+        <ContentControl x:Name="CommentsOverlayHost" Visibility="Collapsed"/>
 
         <!-- Floating Toast Banner -->
         <Border x:Name="ToastBanner" Background="#E622222C" BorderBrush="#38FFFFFF" BorderThickness="1"

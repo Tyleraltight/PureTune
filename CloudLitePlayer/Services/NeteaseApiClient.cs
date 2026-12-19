@@ -2115,6 +2115,192 @@ public class NeteaseApiClient : IDisposable
             : url;
     }
 
+    /// <summary>
+    /// On-demand comment query for NetEase songs and albums. Reuses the existing pooled HttpClient
+    /// and keeps no in-memory cache so closed views retain zero comment data.
+    /// </summary>
+    public async Task<CommentPageResult> GetCommentsAsync(
+        CommentTargetType targetType,
+        long resourceId,
+        CommentSortMode sortMode,
+        int pageIndex = 0,
+        int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (resourceId <= 0)
+            return new CommentPageResult([], 0, false, string.Empty, Math.Max(0, pageIndex));
+
+        pageIndex = Math.Max(0, pageIndex);
+        pageSize = Math.Clamp(pageSize, 1, 30);
+        long offset = (long)pageIndex * pageSize;
+        string threadId = targetType == CommentTargetType.Album
+            ? $"R_AL_3_{resourceId}"
+            : $"R_SO_4_{resourceId}";
+
+        if (sortMode == CommentSortMode.Hot)
+        {
+            int hotTotal = 0;
+            try
+            {
+                using var hotDoc = await PostWeApiAsync(
+                    $"/weapi/v1/resource/hotcomments/{threadId}",
+                    new { rid = threadId, limit = pageSize, offset, beforeTime = 0 },
+                    ct);
+                var root = hotDoc.RootElement;
+                hotTotal = ReadInt(root, "total");
+                var hotItems = ParseNeteaseCommentArray(root, "hotComments");
+                bool hasMore = root.TryGetProperty("hasMore", out var hm) && hm.ValueKind == JsonValueKind.True;
+                if (hotItems.Count > 0 || pageIndex > 0)
+                    return new CommentPageResult(hotItems, hotTotal, hasMore, string.Empty, pageIndex);
+            }
+            catch (Exception error) when (CanIgnoreEndpointError(error, ct))
+            {
+                if (pageIndex > 0)
+                    return new CommentPageResult([], hotTotal, false, string.Empty, pageIndex);
+            }
+
+            // Fallback on page 0 when dedicated hotcomments endpoint returns empty or transient failure.
+            try
+            {
+                using var doc = await PostWeApiAsync(
+                    $"/weapi/v1/resource/comments/{threadId}",
+                    new { rid = threadId, limit = pageSize, offset = 0, beforeTime = 0 },
+                    ct);
+                var root = doc.RootElement;
+                int total = ReadInt(root, "total");
+                var hotItems = ParseNeteaseCommentArray(root, "hotComments");
+                bool hasMore = root.TryGetProperty("moreHot", out var mh) && mh.ValueKind == JsonValueKind.True;
+                return new CommentPageResult(hotItems, total > 0 ? total : hotTotal, hasMore, string.Empty, 0);
+            }
+            catch (Exception error) when (CanIgnoreEndpointError(error, ct))
+            {
+                return new CommentPageResult([], hotTotal, false, string.Empty, 0);
+            }
+        }
+
+        try
+        {
+            using var doc = await PostWeApiAsync(
+                $"/weapi/v1/resource/comments/{threadId}",
+                new { rid = threadId, limit = pageSize, offset, beforeTime = 0 },
+                ct);
+            var root = doc.RootElement;
+            int total = ReadInt(root, "total");
+            var items = ParseNeteaseCommentArray(root, "comments");
+            bool hasMore = root.TryGetProperty("more", out var moreEl) && moreEl.ValueKind == JsonValueKind.True;
+            return new CommentPageResult(items, total, hasMore, string.Empty, pageIndex);
+        }
+        catch (Exception error) when (CanIgnoreEndpointError(error, ct))
+        {
+            return new CommentPageResult([], 0, false, string.Empty, pageIndex);
+        }
+    }
+
+    private static List<CommentItem> ParseNeteaseCommentArray(JsonElement root, string propertyName)
+    {
+        var items = new List<CommentItem>();
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty(propertyName, out var arr) ||
+            arr.ValueKind != JsonValueKind.Array)
+            return items;
+
+        foreach (var el in arr.EnumerateArray())
+        {
+            var parsed = ParseNeteaseComment(el);
+            if (parsed != null)
+                items.Add(parsed);
+        }
+        return items;
+    }
+
+    private static CommentItem? ParseNeteaseComment(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return null;
+        string content = el.TryGetProperty("content", out var cEl) && cEl.ValueKind == JsonValueKind.String
+            ? (cEl.GetString() ?? string.Empty).Trim()
+            : string.Empty;
+        if (content.Length == 0) return null;
+
+        string id = string.Empty;
+        if (el.TryGetProperty("commentId", out var idEl))
+        {
+            id = idEl.ValueKind switch
+            {
+                JsonValueKind.Number => idEl.GetInt64().ToString(),
+                JsonValueKind.String => idEl.GetString() ?? string.Empty,
+                _ => string.Empty
+            };
+        }
+
+        string nickname = string.Empty;
+        string avatarUrl = string.Empty;
+        if (el.TryGetProperty("user", out var userEl) && userEl.ValueKind == JsonValueKind.Object)
+        {
+            if (userEl.TryGetProperty("nickname", out var nEl) && nEl.ValueKind == JsonValueKind.String)
+                nickname = nEl.GetString() ?? string.Empty;
+            if (userEl.TryGetProperty("avatarUrl", out var aEl) && aEl.ValueKind == JsonValueKind.String)
+                avatarUrl = EnsureHttps(aEl.GetString() ?? string.Empty);
+        }
+
+        string location = string.Empty;
+        if (el.TryGetProperty("ipLocation", out var ipEl) &&
+            ipEl.ValueKind == JsonValueKind.Object &&
+            ipEl.TryGetProperty("location", out var locEl) &&
+            locEl.ValueKind == JsonValueKind.String)
+        {
+            location = locEl.GetString() ?? string.Empty;
+        }
+
+        string repliedSummary = string.Empty;
+        if (el.TryGetProperty("beReplied", out var repArr) && repArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var rep in repArr.EnumerateArray())
+            {
+                if (rep.ValueKind != JsonValueKind.Object) continue;
+                string repContent = rep.TryGetProperty("content", out var rcEl) && rcEl.ValueKind == JsonValueKind.String
+                    ? (rcEl.GetString() ?? string.Empty).Trim()
+                    : string.Empty;
+                if (repContent.Length == 0) continue;
+                string repNick = string.Empty;
+                if (rep.TryGetProperty("user", out var ruEl) &&
+                    ruEl.ValueKind == JsonValueKind.Object &&
+                    ruEl.TryGetProperty("nickname", out var rnEl) &&
+                    rnEl.ValueKind == JsonValueKind.String)
+                {
+                    repNick = rnEl.GetString() ?? string.Empty;
+                }
+                string raw = string.IsNullOrWhiteSpace(repNick)
+                    ? $"回复：{repContent}"
+                    : $"回复 @{repNick}：{repContent}";
+                repliedSummary = CommentText.TruncateSingleLine(raw);
+                break;
+            }
+        }
+
+        long timeMs = ReadLong(el, "time");
+        int likedCount = ReadInt(el, "likedCount");
+        int replyCount = ReadInt(el, "replyCount");
+        string timeText = CommentText.FormatTime(timeMs);
+
+        return new CommentItem
+        {
+            CommentId = id,
+            Nickname = nickname,
+            AvatarUrl = avatarUrl,
+            InitialText = CommentText.FirstGlyph(nickname),
+            Content = content,
+            TimeMs = timeMs,
+            TimeText = timeText,
+            LikedCount = likedCount,
+            LikedCountText = CommentText.FormatCount(likedCount),
+            ReplyCount = replyCount,
+            Location = location,
+            RepliedSummary = repliedSummary,
+            MetaLine = CommentText.BuildMetaLine(timeText, location, replyCount)
+        };
+    }
+
     public void Dispose()
     {
         _http.Dispose();

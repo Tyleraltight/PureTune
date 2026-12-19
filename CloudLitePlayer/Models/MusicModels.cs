@@ -513,3 +513,128 @@ public class AmbientPalette
     public Color Accent { get; set; } = Color.FromRgb(96, 42, 74);
     public Color DeepBase { get; set; } = Color.FromRgb(14, 14, 20);
 }
+
+public enum CommentTargetType
+{
+    Song,
+    Album
+}
+
+public enum CommentSortMode
+{
+    Hot,
+    Latest
+}
+
+public sealed record CommentTarget(
+    MusicSource Source,
+    CommentTargetType TargetType,
+    long NumericId,
+    string ExternalId,
+    string Title,
+    string Subtitle);
+
+public sealed class CommentItem : INotifyPropertyChanged
+{
+    public string CommentId { get; init; } = string.Empty;
+    public string Nickname { get; init; } = string.Empty;
+    public string AvatarUrl { get; init; } = string.Empty;
+    public string InitialText { get; init; } = "?";
+    public string Content { get; init; } = string.Empty;
+    public long TimeMs { get; init; }
+    public string TimeText { get; init; } = string.Empty;
+    public int LikedCount { get; init; }
+    public string LikedCountText { get; init; } = string.Empty;
+    public int ReplyCount { get; init; }
+    public string Location { get; init; } = string.Empty;
+    public string RepliedSummary { get; init; } = string.Empty;
+    public bool HasRepliedSummary => !string.IsNullOrWhiteSpace(RepliedSummary);
+    public string MetaLine { get; init; } = string.Empty;
+
+    private ImageSource? _avatarSource;
+    public ImageSource? AvatarSource
+    {
+        get => _avatarSource;
+        set
+        {
+            if (!ReferenceEquals(_avatarSource, value))
+            {
+                _avatarSource = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasAvatar));
+            }
+        }
+    }
+
+    public bool HasAvatar => _avatarSource != null;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+public sealed record CommentPageResult(
+    List<CommentItem> Items,
+    int TotalCount,
+    bool HasMore,
+    string NextCursor,
+    int PageIndex);
+
+internal static class CommentText
+{
+    public const int MaxRepliedLength = 120;
+
+    public static string FirstGlyph(string? nickname)
+    {
+        var trimmed = (nickname ?? string.Empty).Trim();
+        if (trimmed.Length == 0) return "?";
+        return char.IsHighSurrogate(trimmed[0]) && trimmed.Length >= 2
+            ? trimmed[..2]
+            : trimmed[..1].ToUpperInvariant();
+    }
+
+    public static string TruncateSingleLine(string? text, int maxLength = MaxRepliedLength)
+    {
+        if (string.IsNullOrWhiteSpace(text) || maxLength <= 0) return string.Empty;
+        var flat = text.Replace("\r\n", " ", StringComparison.Ordinal)
+                       .Replace('\r', ' ')
+                       .Replace('\n', ' ')
+                       .Trim();
+        while (flat.Contains("  ", StringComparison.Ordinal))
+            flat = flat.Replace("  ", " ", StringComparison.Ordinal);
+        return flat.Length <= maxLength ? flat : string.Concat(flat.AsSpan(0, maxLength - 1), "…");
+    }
+
+    public static string FormatTime(long timeMs)
+    {
+        if (timeMs <= 0) return string.Empty;
+        try
+        {
+            var local = DateTimeOffset.FromUnixTimeMilliseconds(timeMs).LocalDateTime;
+            return local.Year == DateTime.Now.Year
+                ? local.ToString("MM-dd HH:mm")
+                : local.ToString("yyyy-MM-dd HH:mm");
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return string.Empty;
+        }
+    }
+
+    public static string FormatCount(int count)
+    {
+        if (count <= 0) return string.Empty;
+        if (count >= 100000) return $"{count / 10000}万";
+        if (count >= 10000) return $"{count / 10000.0:0.0}万";
+        return count.ToString();
+    }
+
+    public static string BuildMetaLine(string timeText, string location, int replyCount)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(timeText)) parts.Add(timeText);
+        if (!string.IsNullOrWhiteSpace(location)) parts.Add(location.Trim());
+        if (replyCount > 0) parts.Add($"{replyCount} 条回复");
+        return string.Join(" · ", parts);
+    }
+}
