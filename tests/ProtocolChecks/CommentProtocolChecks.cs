@@ -109,6 +109,16 @@ internal static partial class Program
             });
 
             using var client = Client(handler);
+            long? observedLatestOffset = null;
+            client.RequestPayloadObserver = (path, payload) =>
+            {
+                if (path.EndsWith("/comments/R_SO_4_186016", StringComparison.Ordinal) &&
+                    payload.TryGetProperty("offset", out var offEl) &&
+                    offEl.ValueKind == JsonValueKind.Number)
+                {
+                    observedLatestOffset = offEl.GetInt64();
+                }
+            };
             var hot = await client.GetCommentsAsync(CommentTargetType.Song, 186016, CommentSortMode.Hot, pageIndex: 0, pageSize: 20);
             Check(hot.Items.Count == 1 && hot.TotalCount == 25000 && hot.HasMore, "NetEase hot song metadata");
             Check(hot.Items[0].Content == "热评第一条" && hot.Items[0].AvatarUrl.StartsWith("https://", StringComparison.Ordinal), "NetEase hot content and https avatar");
@@ -120,6 +130,7 @@ internal static partial class Program
 
             var latest = await client.GetCommentsAsync(CommentTargetType.Song, 186016, CommentSortMode.Latest, pageIndex: 1, pageSize: 20);
             Check(latest.Items.Count == 1 && latest.Items[0].CommentId == "3001" && latest.HasMore && latest.PageIndex == 1, "NetEase latest pagination");
+            Check(observedLatestOffset == 20, $"NetEase latest page 1 must send offset=20 (got {observedLatestOffset})");
 
             var album = await client.GetCommentsAsync(CommentTargetType.Album, 18905, CommentSortMode.Hot, pageIndex: 0, pageSize: 20);
             Check(album.Items.Count == 1 && album.Items[0].CommentId == "4001" && paths.Any(p => p.EndsWith("/hotcomments/R_AL_3_18905", StringComparison.Ordinal)),
@@ -251,6 +262,55 @@ internal static partial class Program
             using var qq = new QQMusicApiClient(handler);
             await Throws<OperationCanceledException>(() => qq.GetCommentsAsync(CommentTargetType.Song, 97773, null, CommentSortMode.Hot, ct: cts.Token));
             Check(handler.Calls == 0, "no HTTP call made on pre-cancelled token");
+        });
+
+        await Run("oversized comments truncate, QQ raw count preserves HasMore, and failures propagate", async () =>
+        {
+            var oversizedBody = new string('字', CommentText.MaxContentLength + 300);
+            using var neFail = Client(new Fake((_, _, _) => Task.FromResult(Json(new { code = 500 }, HttpStatusCode.InternalServerError))));
+            await Throws<HttpRequestException>(() => neFail.GetCommentsAsync(CommentTargetType.Song, 186016, CommentSortMode.Latest, 0, 20));
+
+            using var neLong = Client(new Fake((_, _, _) => Task.FromResult(Json(new
+            {
+                code = 200,
+                total = 1,
+                more = false,
+                comments = new[]
+                {
+                    new { commentId = 1L, content = oversizedBody, time = 1700000000000L, likedCount = 1, user = new { nickname = "长文" } }
+                }
+            }))));
+            var neRes = await neLong.GetCommentsAsync(CommentTargetType.Song, 186016, CommentSortMode.Latest, 0, 20);
+            Check(neRes.Items.Count == 1 && neRes.Items[0].Content.Length == CommentText.MaxContentLength && neRes.Items[0].Content.EndsWith('…'),
+                "NetEase oversized comment body truncated");
+
+            using var qqFail = new QQMusicApiClient(new Fake((_, _, _) => Task.FromResult(Json(new { req_1 = new { code = 500 } }))));
+            await Throws<HttpRequestException>(() => qqFail.GetCommentsAsync(CommentTargetType.Song, 97773, null, CommentSortMode.Latest, 0, 20));
+
+            using var qqGap = new QQMusicApiClient(new Fake((_, _, _) => Task.FromResult(Json(new
+            {
+                req_1 = new
+                {
+                    code = 0,
+                    data = new
+                    {
+                        CommentList = new
+                        {
+                            Total = 10,
+                            Comments = new object[]
+                            {
+                                new { CmId = "1", SeqNo = "s1", Nick = "A", Content = "", PubTime = 1700000000L, PraiseNum = 0, ReplyCnt = 0 },
+                                new { CmId = "2", SeqNo = "s2", Nick = "B", Content = oversizedBody, PubTime = 1700000001L, PraiseNum = 2, ReplyCnt = 0 }
+                            }
+                        }
+                    }
+                }
+            }))));
+            var qqRes = await qqGap.GetCommentsAsync(CommentTargetType.Song, 97773, null, CommentSortMode.Latest, 0, 2);
+            Check(qqRes.Items.Count == 1 && qqRes.HasMore && qqRes.NextCursor == "s2",
+                "QQ hasMore uses raw page count so skipped empty rows do not hide later pages");
+            Check(qqRes.Items[0].Content.Length == CommentText.MaxContentLength && qqRes.Items[0].Content.EndsWith('…'),
+                "QQ oversized comment body truncated");
         });
     }
 }

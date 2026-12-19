@@ -323,18 +323,20 @@ internal static class Program
         Check(host.Content == null && host.Visibility == Visibility.Collapsed,
             "comments host starts empty and collapsed");
 
+        var testPng = CreateTinyPngBytes();
         var overlay = new CommentsOverlay((target, sort, pageIndex, pageSize, cursor, ct) =>
         {
             var items = Enumerable.Range(0, pageSize).Select(i => new CommentItem
             {
                 CommentId = $"{pageIndex}-{i}",
                 Nickname = $"User{pageIndex}_{i}",
+                AvatarUrl = $"https://p1.music.126.net/u-{pageIndex}-{i}.jpg",
                 InitialText = "U",
                 Content = $"Comment body page {pageIndex} row {i}",
                 MetaLine = "12-19 12:00"
             }).ToList();
             return Task.FromResult(new CommentPageResult(items, 500, HasMore: true, NextCursor: $"cur-{pageIndex}", PageIndex: pageIndex));
-        }, ultraLowMemoryMode: true);
+        }, (url, ct) => Task.FromResult<byte[]?>(testPng), ultraLowMemoryMode: false);
 
         Set(window, "_commentsOverlay", overlay);
         host.Content = overlay;
@@ -351,6 +353,9 @@ internal static class Program
         PumpUntil(() => firstLoad.IsCompleted);
         firstLoad.GetAwaiter().GetResult();
         Check(overlay.RetainedCount == CommentsOverlay.PageSize, "initial page retains 20 comments");
+        PumpUntil(() => overlay.CachedAvatarCount > 0);
+        Check(overlay.CachedAvatarCount > 0 && overlay.CachedAvatarCount <= CommentAvatarPool.MaxEntries,
+            "avatar pool populates during active view and stays bounded");
 
         for (int p = 1; p < 7; p++)
         {
@@ -393,6 +398,7 @@ internal static class Program
             Check(pool.CachedCount == 0, "avatar pool Clear empties cached bitmaps");
         }
 
+        PumpUntil(() => overlay.CachedAvatarCount > 0);
         Call(window, "CloseCommentsOverlay");
         Check(Get(window, "_commentsOverlay") == null &&
               host.Content == null &&

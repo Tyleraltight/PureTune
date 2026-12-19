@@ -12714,15 +12714,15 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
-            if (_isLyricsFullscreen)
-            {
-                SetLyricsFullscreen(false);
-                e.Handled = true;
-                return;
-            }
             if (IsCommentsOverlayOpen)
             {
                 CloseCommentsOverlay();
+                e.Handled = true;
+                return;
+            }
+            if (_isLyricsFullscreen)
+            {
+                SetLyricsFullscreen(false);
                 e.Handled = true;
                 return;
             }

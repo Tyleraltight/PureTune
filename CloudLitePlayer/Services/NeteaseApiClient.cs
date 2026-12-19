@@ -2157,44 +2157,30 @@ public class NeteaseApiClient : IDisposable
             catch (Exception error) when (CanIgnoreEndpointError(error, ct))
             {
                 if (pageIndex > 0)
-                    return new CommentPageResult([], hotTotal, false, string.Empty, pageIndex);
+                    throw;
             }
 
             // Fallback on page 0 when dedicated hotcomments endpoint returns empty or transient failure.
-            try
-            {
-                using var doc = await PostWeApiAsync(
-                    $"/weapi/v1/resource/comments/{threadId}",
-                    new { rid = threadId, limit = pageSize, offset = 0, beforeTime = 0 },
-                    ct);
-                var root = doc.RootElement;
-                int total = ReadInt(root, "total");
-                var hotItems = ParseNeteaseCommentArray(root, "hotComments");
-                bool hasMore = root.TryGetProperty("moreHot", out var mh) && mh.ValueKind == JsonValueKind.True;
-                return new CommentPageResult(hotItems, total > 0 ? total : hotTotal, hasMore, string.Empty, 0);
-            }
-            catch (Exception error) when (CanIgnoreEndpointError(error, ct))
-            {
-                return new CommentPageResult([], hotTotal, false, string.Empty, 0);
-            }
-        }
-
-        try
-        {
             using var doc = await PostWeApiAsync(
                 $"/weapi/v1/resource/comments/{threadId}",
-                new { rid = threadId, limit = pageSize, offset, beforeTime = 0 },
+                new { rid = threadId, limit = pageSize, offset = 0, beforeTime = 0 },
                 ct);
-            var root = doc.RootElement;
-            int total = ReadInt(root, "total");
-            var items = ParseNeteaseCommentArray(root, "comments");
-            bool hasMore = root.TryGetProperty("more", out var moreEl) && moreEl.ValueKind == JsonValueKind.True;
-            return new CommentPageResult(items, total, hasMore, string.Empty, pageIndex);
+            var fallbackRoot = doc.RootElement;
+            int total = ReadInt(fallbackRoot, "total");
+            var fallbackHotItems = ParseNeteaseCommentArray(fallbackRoot, "hotComments");
+            bool fallbackHasMore = fallbackRoot.TryGetProperty("moreHot", out var mh) && mh.ValueKind == JsonValueKind.True;
+            return new CommentPageResult(fallbackHotItems, total > 0 ? total : hotTotal, fallbackHasMore, string.Empty, 0);
         }
-        catch (Exception error) when (CanIgnoreEndpointError(error, ct))
-        {
-            return new CommentPageResult([], 0, false, string.Empty, pageIndex);
-        }
+
+        using var latestDoc = await PostWeApiAsync(
+            $"/weapi/v1/resource/comments/{threadId}",
+            new { rid = threadId, limit = pageSize, offset, beforeTime = 0 },
+            ct);
+        var latestRoot = latestDoc.RootElement;
+        int latestTotal = ReadInt(latestRoot, "total");
+        var items = ParseNeteaseCommentArray(latestRoot, "comments");
+        bool hasMoreLatest = latestRoot.TryGetProperty("more", out var moreEl) && moreEl.ValueKind == JsonValueKind.True;
+        return new CommentPageResult(items, latestTotal, hasMoreLatest, string.Empty, pageIndex);
     }
 
     private static List<CommentItem> ParseNeteaseCommentArray(JsonElement root, string propertyName)
@@ -2218,7 +2204,7 @@ public class NeteaseApiClient : IDisposable
     {
         if (el.ValueKind != JsonValueKind.Object) return null;
         string content = el.TryGetProperty("content", out var cEl) && cEl.ValueKind == JsonValueKind.String
-            ? (cEl.GetString() ?? string.Empty).Trim()
+            ? CommentText.TruncateContent(cEl.GetString())
             : string.Empty;
         if (content.Length == 0) return null;
 

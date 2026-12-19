@@ -33,6 +33,7 @@ public partial class CommentsOverlay : UserControl, IDisposable
     private CommentTarget? _target;
     private CommentSortMode _sortMode = CommentSortMode.Hot;
     private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _avatarCts;
     private int _loadGeneration;
     private int _nextPageIndex;
     private int _windowStartPage;
@@ -40,6 +41,9 @@ public partial class CommentsOverlay : UserControl, IDisposable
     private int _totalCount;
     private bool _hasMore;
     private bool _isLoading;
+    private int _failedPageIndex;
+    private string _failedCursor = string.Empty;
+    private bool _failedReplaceExisting;
     private bool _disposed;
 
     public event Action? CloseRequested;
@@ -145,7 +149,9 @@ public partial class CommentsOverlay : UserControl, IDisposable
         var sort = _sortMode;
 
         if (_items.Count == 0 || replaceExisting)
-            ShowStatus("正在加载评论...");
+            ShowStatus("正在加载评论...", showRetry: false);
+        else
+            RetryBtn.Visibility = Visibility.Collapsed;
         LoadMoreBtn.IsEnabled = false;
         ResetFirstPageBtn.IsEnabled = false;
 
@@ -190,17 +196,23 @@ public partial class CommentsOverlay : UserControl, IDisposable
             TotalCountText.Text = _totalCount > 0 ? $"共 {CommentText.FormatCount(_totalCount)} 条" : string.Empty;
             if (_items.Count == 0)
             {
-                ShowStatus(sort == CommentSortMode.Hot ? "暂无热门评论，试试切换到「最新」" : "暂无评论");
+                ShowStatus(sort == CommentSortMode.Hot ? "暂无热门评论，试试切换到「最新」" : "暂无评论", showRetry: false);
             }
             else
             {
-                StatusText.Visibility = Visibility.Collapsed;
+                StatusBanner.Visibility = Visibility.Collapsed;
+                RetryBtn.Visibility = Visibility.Collapsed;
             }
 
             UpdateFooterVisuals();
 
             if (!_ultraLowMemoryMode && added.Count > 0)
-                _ = LoadAvatarsAsync(added, generation, cts.Token);
+            {
+                CancelAvatarLoads();
+                var avatarCts = new CancellationTokenSource();
+                _avatarCts = avatarCts;
+                _ = LoadAvatarsAsync(added, generation, avatarCts);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -209,8 +221,13 @@ public partial class CommentsOverlay : UserControl, IDisposable
         {
             if (!_disposed && generation == _loadGeneration)
             {
+                _failedPageIndex = pageIndex;
+                _failedCursor = cursor;
+                _failedReplaceExisting = replaceExisting;
                 if (_items.Count == 0)
-                    ShowStatus("评论加载失败，请稍后重试");
+                    ShowStatus("评论加载失败，请重试", showRetry: true);
+                else
+                    ShowStatus("下一页加载失败", showRetry: true);
                 UpdateFooterVisuals();
             }
         }
@@ -230,31 +247,45 @@ public partial class CommentsOverlay : UserControl, IDisposable
         }
     }
 
-    private async Task LoadAvatarsAsync(List<CommentItem> batch, int generation, CancellationToken ct)
+    private async Task LoadAvatarsAsync(List<CommentItem> batch, int generation, CancellationTokenSource avatarCts)
     {
-        foreach (var item in batch)
+        try
         {
-            if (_disposed || ct.IsCancellationRequested || generation != _loadGeneration)
-                return;
-            if (string.IsNullOrWhiteSpace(item.AvatarUrl))
-                continue;
-
-            var bmp = await _avatarPool.GetOrLoadAsync(item.AvatarUrl, ct);
-            if (bmp == null || _disposed || ct.IsCancellationRequested || generation != _loadGeneration)
-                continue;
-
-            _ = Dispatcher.BeginInvoke(() =>
+            var ct = avatarCts.Token;
+            foreach (var item in batch)
             {
-                if (!_disposed && generation == _loadGeneration)
-                    item.AvatarSource = bmp;
-            });
+                if (_disposed || ct.IsCancellationRequested || generation != _loadGeneration)
+                    return;
+                if (string.IsNullOrWhiteSpace(item.AvatarUrl))
+                    continue;
+
+                var bmp = await _avatarPool.GetOrLoadAsync(item.AvatarUrl, ct);
+                if (bmp == null || _disposed || ct.IsCancellationRequested || generation != _loadGeneration)
+                    continue;
+
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (!_disposed && generation == _loadGeneration)
+                        item.AvatarSource = bmp;
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_avatarCts, avatarCts))
+                _avatarCts = null;
+            avatarCts.Dispose();
         }
     }
 
-    private void ShowStatus(string message)
+    private void ShowStatus(string message, bool showRetry)
     {
         StatusText.Text = message;
-        StatusText.Visibility = Visibility.Visible;
+        StatusBanner.Visibility = Visibility.Visible;
+        RetryBtn.Visibility = showRetry ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateFooterVisuals()
@@ -288,6 +319,7 @@ public partial class CommentsOverlay : UserControl, IDisposable
     private void CancelInFlight()
     {
         _loadGeneration++;
+        CancelAvatarLoads();
         var cts = _loadCts;
         _loadCts = null;
         if (cts != null)
@@ -295,6 +327,17 @@ public partial class CommentsOverlay : UserControl, IDisposable
             try { cts.Cancel(); }
             catch { }
             cts.Dispose();
+        }
+    }
+
+    private void CancelAvatarLoads()
+    {
+        var avatarCts = _avatarCts;
+        _avatarCts = null;
+        if (avatarCts != null)
+        {
+            try { avatarCts.Cancel(); }
+            catch { }
         }
     }
 
@@ -337,6 +380,12 @@ public partial class CommentsOverlay : UserControl, IDisposable
     private async void ResetFirstPageBtn_Click(object sender, RoutedEventArgs e)
     {
         await ReloadAsync(resetWindow: true);
+    }
+
+    private async void RetryBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_disposed || _target == null || _isLoading) return;
+        await LoadPageInternalAsync(_failedPageIndex, _failedCursor, _failedReplaceExisting);
     }
 
     public void Dispose()

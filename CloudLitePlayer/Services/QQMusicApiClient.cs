@@ -2692,42 +2692,31 @@ public sealed class QQMusicApiClient : IDisposable
             param["HashTagID"] = string.Empty;
         }
 
-        try
-        {
-            using var doc = await PostWebPublicAsync("music.globalComment.CommentRead", method, param, ct);
-            if (GetInt(doc.RootElement, "req_1", "code") != 0 ||
-                !TryPath(doc.RootElement, out var listEl, "req_1", "data", "CommentList"))
-            {
-                return new CommentPageResult([], 0, false, string.Empty, pageIndex);
-            }
+        using var doc = await PostWebPublicAsync("music.globalComment.CommentRead", method, param, ct);
+        int code = GetInt(doc.RootElement, "req_1", "code");
+        if (code != 0 || !TryPath(doc.RootElement, out var listEl, "req_1", "data", "CommentList"))
+            throw new System.Net.Http.HttpRequestException($"QQ comments response invalid (code={code}).");
 
-            int total = GetInt(listEl, "Total");
-            var items = new List<CommentItem>();
-            string nextCursor = string.Empty;
-            foreach (var el in Children(listEl, "Comments"))
-            {
-                string seqNo = GetString(el, "SeqNo");
-                if (!string.IsNullOrWhiteSpace(seqNo))
-                    nextCursor = seqNo;
-
-                var parsed = ParseQqComment(el);
-                if (parsed != null)
-                    items.Add(parsed);
-            }
-
-            bool hasMore = items.Count >= pageSize &&
-                           !string.IsNullOrEmpty(nextCursor) &&
-                           (total <= 0 || (long)(pageIndex + 1) * pageSize < total);
-            return new CommentPageResult(items, total, hasMore, nextCursor, pageIndex);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        int total = GetInt(listEl, "Total");
+        var items = new List<CommentItem>();
+        string nextCursor = string.Empty;
+        int rawCount = 0;
+        foreach (var el in Children(listEl, "Comments"))
         {
-            throw;
+            rawCount++;
+            string seqNo = GetString(el, "SeqNo");
+            if (!string.IsNullOrWhiteSpace(seqNo))
+                nextCursor = seqNo;
+
+            var parsed = ParseQqComment(el);
+            if (parsed != null)
+                items.Add(parsed);
         }
-        catch
-        {
-            return new CommentPageResult([], 0, false, string.Empty, pageIndex);
-        }
+
+        bool hasMore = rawCount >= pageSize &&
+                       !string.IsNullOrEmpty(nextCursor) &&
+                       (total <= 0 || (long)(pageIndex + 1) * pageSize < total);
+        return new CommentPageResult(items, total, hasMore, nextCursor, pageIndex);
     }
 
     private async Task<long> ResolveCommentBizIdAsync(CommentTargetType targetType, string mid, CancellationToken ct)
@@ -2768,7 +2757,7 @@ public sealed class QQMusicApiClient : IDisposable
     private static CommentItem? ParseQqComment(JsonElement el)
     {
         if (el.ValueKind != JsonValueKind.Object) return null;
-        string content = GetString(el, "Content").Trim();
+        string content = CommentText.TruncateContent(GetString(el, "Content"));
         if (content.Length == 0) return null;
 
         string id = GetString(el, "CmId");

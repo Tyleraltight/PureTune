@@ -583,6 +583,7 @@ public sealed record CommentPageResult(
 internal static class CommentText
 {
     public const int MaxRepliedLength = 120;
+    public const int MaxContentLength = 1500;
 
     public static string FirstGlyph(string? nickname)
     {
@@ -591,6 +592,13 @@ internal static class CommentText
         return char.IsHighSurrogate(trimmed[0]) && trimmed.Length >= 2
             ? trimmed[..2]
             : trimmed[..1].ToUpperInvariant();
+    }
+
+    public static string TruncateContent(string? text, int maxLength = MaxContentLength)
+    {
+        if (string.IsNullOrWhiteSpace(text) || maxLength <= 0) return string.Empty;
+        var trimmed = text.Trim();
+        return trimmed.Length <= maxLength ? trimmed : string.Concat(trimmed.AsSpan(0, maxLength - 1), "…");
     }
 
     public static string TruncateSingleLine(string? text, int maxLength = MaxRepliedLength)

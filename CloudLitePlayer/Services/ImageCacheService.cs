@@ -504,38 +504,81 @@ public sealed class ImageCacheService : IDisposable
     }
 
     private const int MaxTransientImageBytes = 256 * 1024;
+    private const int MaxTransientRedirects = 3;
+
+    // Lazy no-redirect clients allocated only when transient avatars are actually requested.
+    private readonly Lazy<HttpClient> _transientHttp = new(() => CreateTransientHttpClient(useProxy: true));
+    private readonly Lazy<HttpClient> _transientDirectHttp = new(() => CreateTransientHttpClient(useProxy: false));
+
+    private static HttpClient CreateTransientHttpClient(bool useProxy)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = useProxy,
+            AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromSeconds(4),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
+            MaxConnectionsPerServer = 4,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(6) };
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0");
+        return client;
+    }
 
     /// <summary>
-    /// Fetches a small transient image (e.g. comment avatar) using existing HTTP pools.
+    /// Fetches a small transient image (e.g. comment avatar) with per-hop allowlist redirect validation.
     /// Never reads or writes RAM LRU pools or disk cache so playlist covers remain untouched.
     /// </summary>
     internal async Task<byte[]?> FetchTransientImageBytesAsync(string? url, CancellationToken ct = default)
     {
-        if (!IsAllowedTransientAvatarUrl(url, out var uri)) return null;
+        if (!IsAllowedTransientAvatarUrl(url, out var initialUri)) return null;
 
-        foreach (var client in new[] { _http, _directHttp })
+        foreach (var lazyClient in new[] { _transientHttp, _transientDirectHttp })
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-                using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
-                    .ConfigureAwait(false);
-                if (!resp.IsSuccessStatusCode) continue;
-                if (resp.Content.Headers.ContentLength is long len && len > MaxTransientImageBytes)
-                    return null;
-
-                await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                using var ms = new MemoryStream(capacity: 8 * 1024);
-                var buffer = new byte[8192];
-                int read;
-                while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                var client = lazyClient.Value;
+                var currentUri = initialUri;
+                for (int redirects = 0; ; redirects++)
                 {
-                    if (ms.Length + read > MaxTransientImageBytes)
+                    using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                    using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
+                        .ConfigureAwait(false);
+
+                    if (resp.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Redirect or
+                        HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
+                    {
+                        var location = resp.Headers.Location;
+                        if (redirects >= MaxTransientRedirects || location == null ||
+                            !Uri.TryCreate(currentUri, location, out var nextUri) ||
+                            !IsAllowedTransientAvatarUrl(nextUri.AbsoluteUri, out var validatedNext) ||
+                            (currentUri.Scheme == "https" && validatedNext.Scheme != "https"))
+                        {
+                            return null;
+                        }
+                        currentUri = validatedNext;
+                        continue;
+                    }
+
+                    if (!resp.IsSuccessStatusCode) break;
+                    if (resp.Content.Headers.ContentLength is long len && len > MaxTransientImageBytes)
                         return null;
-                    ms.Write(buffer, 0, read);
+
+                    await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                    using var ms = new MemoryStream(capacity: 8 * 1024);
+                    var buffer = new byte[8192];
+                    int read;
+                    while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                    {
+                        if (ms.Length + read > MaxTransientImageBytes)
+                            return null;
+                        ms.Write(buffer, 0, read);
+                    }
+                    return ms.Length > 0 ? ms.ToArray() : null;
                 }
-                return ms.Length > 0 ? ms.ToArray() : null;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -577,6 +620,8 @@ public sealed class ImageCacheService : IDisposable
     {
         _http.Dispose();
         _directHttp.Dispose();
+        if (_transientHttp.IsValueCreated) _transientHttp.Value.Dispose();
+        if (_transientDirectHttp.IsValueCreated) _transientDirectHttp.Value.Dispose();
         _decodeGate.Dispose();
     }
 }
