@@ -3536,15 +3536,55 @@ public partial class MainWindow : Window
 
     private async void ArtistTopSongCard_Click(object sender, MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement fe && fe.Tag is TrackItem track)
+        // Ignore clicks that originated from hover action buttons inside the card.
+        for (var node = e.OriginalSource as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
         {
-            _isRoamingMode = false;
-            _queueSourceName = string.IsNullOrWhiteSpace(_currentArtistName)
-                ? "歌手热门歌曲"
-                : $"{_currentArtistName} · 热门歌曲";
-            _player.SetQueueAndSelect(_currentArtistAllHotSongs, track);
-            await PlayTrackAsync(track);
+            if (node is System.Windows.Controls.Primitives.ButtonBase)
+                return;
+            if (ReferenceEquals(node, sender))
+                break;
         }
+        if (sender is FrameworkElement fe && fe.Tag is TrackItem track)
+            await PlayArtistTopSongAsync(track);
+    }
+
+    private async Task PlayArtistTopSongAsync(TrackItem track)
+    {
+        _isRoamingMode = false;
+        _queueSourceName = string.IsNullOrWhiteSpace(_currentArtistName)
+            ? "歌手热门歌曲"
+            : $"{_currentArtistName} · 热门歌曲";
+        _player.SetQueueAndSelect(_currentArtistAllHotSongs, track);
+        await PlayTrackAsync(track);
+    }
+
+    private void ArtistTopSongCard_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not TrackItem track)
+            return;
+        e.Handled = true;
+
+        var menu = new ContextMenu { PlacementTarget = fe };
+
+        var playNow = new MenuItem { Header = "立即播放" };
+        playNow.Click += async (_, _) => await PlayArtistTopSongAsync(track);
+
+        var playNext = new MenuItem { Header = "下一首播放", Tag = track };
+        playNext.Click += RowPlayNextBtn_Click;
+
+        var toggleLike = new MenuItem { Header = track.IsLiked ? "取消喜欢" : "喜欢", Tag = track };
+        toggleLike.Click += RowLikeBtn_Click;
+
+        var addToPlaylist = new MenuItem { Header = "收藏到歌单" };
+        addToPlaylist.Click += (_, _) => OpenAddToPlaylistPopup(fe, track);
+
+        menu.Items.Add(playNow);
+        menu.Items.Add(playNext);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(toggleLike);
+        menu.Items.Add(addToPlaylist);
+        menu.Closed += (_, _) => menu.Items.Clear();
+        menu.IsOpen = true;
     }
 
     private List<AlbumItem> _currentArtistAllAlbums = [];
@@ -5006,7 +5046,9 @@ public partial class MainWindow : Window
         if (!hadCurrent)
         {
             _isRoamingMode = false;
-            _queueSourceName = ViewTitleText.Text?.Trim() ?? string.Empty;
+            _queueSourceName = ArtistProfileView.Visibility == Visibility.Visible
+                ? (string.IsNullOrWhiteSpace(_currentArtistName) ? "歌手热门歌曲" : $"{_currentArtistName} · 热门歌曲")
+                : (ViewTitleText.Text?.Trim() ?? string.Empty);
             await PlayTrackAsync(track);
             ShowToast($"已开始播放《{track.Name}》");
             return;

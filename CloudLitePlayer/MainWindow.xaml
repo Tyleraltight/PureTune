@@ -1021,12 +1021,13 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border Margin="0,0,10,8" Padding="6" CornerRadius="8" Background="{DynamicResource ThemeSurfaceBrush}"
-                                                        Cursor="Hand" MouseLeftButtonUp="ArtistTopSongCard_Click" Tag="{Binding}">
+                                                <Border x:Name="ArtistTopCard" Margin="0,0,10,8" Padding="6" CornerRadius="8" Background="{DynamicResource ThemeSurfaceBrush}"
+                                                        Cursor="Hand" MouseLeftButtonUp="ArtistTopSongCard_Click" MouseRightButtonUp="ArtistTopSongCard_RightClick" Tag="{Binding}">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="42"/>
                                                             <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
                                                         <Border Grid.Column="0" Width="38" Height="38" Background="{DynamicResource ThemeSurfaceBrush}"
                                                                 HorizontalAlignment="Left">
@@ -1041,6 +1042,57 @@
                                                                        Foreground="{DynamicResource ThemeTextPrimary}" TextTrimming="CharacterEllipsis"/>
                                                             <TextBlock Text="{Binding Album}" FontSize="11" Foreground="{DynamicResource ThemeTextSecondary}"
                                                                        Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
+                                                            <StackPanel.Style>
+                                                                <Style TargetType="StackPanel">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsMouseOver, ElementName=ArtistTopCard}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </StackPanel.Style>
+                                                            <Button Width="24" Height="24" ToolTip="下一首播放" Tag="{Binding}"
+                                                                    Style="{StaticResource IconButtonStyle}" Click="RowPlayNextBtn_Click">
+                                                                <Canvas Width="14" Height="14">
+                                                                    <Path Data="M 2,3.5 L 11.5,3.5 M 2,7 L 11.5,7 M 2,10.5 L 6.5,10.5"
+                                                                          Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="1.35"
+                                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                                    <Path Data="M 8.8,8.5 L 12.6,10.7 L 8.8,12.9 Z"
+                                                                          Fill="{DynamicResource ThemeIconFill}"/>
+                                                                </Canvas>
+                                                            </Button>
+                                                            <Button Width="24" Height="24" Margin="2,0,2,0" ToolTip="收藏到歌单" Tag="{Binding}"
+                                                                    Style="{StaticResource IconButtonStyle}" Click="RowAddToPlaylistBtn_Click">
+                                                                <Viewbox Width="12.5" Height="12.5">
+                                                                    <Canvas Width="24" Height="24">
+                                                                        <Path Data="M4,6.5 H16 M4,12 H12 M4,17.5 H11 M17.5,12 V20 M13.5,16 H21.5"
+                                                                              Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="2"
+                                                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                                    </Canvas>
+                                                                </Viewbox>
+                                                            </Button>
+                                                            <Button Width="24" Height="24" ToolTip="喜欢 / 取消喜欢" Tag="{Binding}"
+                                                                    Style="{StaticResource IconButtonStyle}" Click="RowLikeBtn_Click">
+                                                                <Viewbox Width="12.5" Height="12.5">
+                                                                    <Path>
+                                                                        <Path.Style>
+                                                                            <Style TargetType="Path">
+                                                                                <Setter Property="Data" Value="{StaticResource IconHeartOutlineGeometry}"/>
+                                                                                <Setter Property="Fill" Value="#66A0A0B0"/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding IsLiked}" Value="True">
+                                                                                        <Setter Property="Data" Value="{StaticResource IconHeartFilledGeometry}"/>
+                                                                                        <Setter Property="Fill" Value="{DynamicResource ThemeAccentBrush}"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </Path.Style>
+                                                                    </Path>
+                                                                </Viewbox>
+                                                            </Button>
                                                         </StackPanel>
                                                     </Grid>
                                                 </Border>
